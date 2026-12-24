@@ -12,6 +12,7 @@ from .signals import (
     generate_cs_weight,
     generate_ts_weight,
     generate_average_weight,
+    fill_missing_weight,
 )
 
 
@@ -64,6 +65,7 @@ def generate_results(
     ret: pd.DataFrame,
     config: ModelConfig | None = None,
     output: str = 'both',
+    signal_ret: pd.DataFrame | None = None,
 ) -> tuple:
     """
     Generate signals, weights, and portfolios for all five strategies plus
@@ -71,9 +73,10 @@ def generate_results(
 
     Parameters
     ----------
-    ret    : monthly excess return DataFrame
+    ret    : monthly excess return DataFrame, earned by the portfolios
     config : ModelConfig (defaults to DEFAULT_CONFIG)
     output : 'both' | 'ls' | 'lo'
+    signal_ret : returns behind the signals (default: ret)
 
     Returns
     -------
@@ -86,15 +89,18 @@ def generate_results(
     """
     if config is None:
         config = DEFAULT_CONFIG
+    if signal_ret is None:
+        signal_ret = ret
 
     # --- 1. Signals ---
     mom, rev, seas, ftrd, strd = generate_signal(
-        ret,
+        signal_ret,
         momp=config.momp,   momk=config.momk,
         revp=config.revp,   revk=config.revk,
         seasp=config.seasp,
         ftrdp=config.ftrdp,
         strdp=config.strdp,
+        min_assets=config.min_signal_assets,
     )
 
     # --- 2. Individual weights ---
@@ -121,6 +127,8 @@ def generate_results(
             )
         else:
             wls, wlo = generate_ts_weight(sig, holding=_holdings[name])
+        if config.neutral_missing:
+            wlo = fill_missing_weight(wlo, sig, signal_ret)
         weights_ls[name] = wls
         weights_lo[name] = wlo
 
@@ -135,7 +143,7 @@ def generate_results(
     weights_lo['comb'] = comb_lo
 
     # --- 4. Equal-weight benchmark (aligned to ftrd start) ---
-    bm_lo = ret.loc[weights_lo['ftrd'].index].apply(
+    bm_lo = signal_ret.loc[weights_lo['ftrd'].index].apply(
         lambda row: row.where(row.isna(), 1 / row.notna().sum()).fillna(0), axis=1
     )
     weights_lo['bm'] = bm_lo

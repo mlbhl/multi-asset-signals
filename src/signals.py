@@ -31,6 +31,7 @@ def generate_signal(
     seasp: int = 120,
     ftrdp: int = 1,
     strdp: int = 12,
+    min_assets: int = 0,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
     Generate five return-based signals from excess returns.
@@ -45,6 +46,7 @@ def generate_signal(
     seasp : CS seasonality lookback (months); must be a multiple of 12
     ftrdp : TS fast-trend lookback (months)
     strdp : TS slow-trend lookback (months)
+    min_assets : keep only months where at least this many assets have the signal
 
     Returns
     -------
@@ -65,7 +67,10 @@ def generate_signal(
         lambda x: np.nan if np.isnan(x) else (1.0 if x >= 0 else -1.0)
     )
 
-    return mom, rev, seas, ftrd, strd
+    return tuple(
+        sig[sig.notna().sum(axis=1) >= min_assets]
+        for sig in (mom, rev, seas, ftrd, strd)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -245,6 +250,24 @@ def generate_ts_weight(
     lo_wgt = lo_wgt.rolling(holding, min_periods=holding).mean().dropna()
 
     return ls_wgt, lo_wgt
+
+
+def fill_missing_weight(
+    lo_wgt: pd.DataFrame,
+    signal: pd.DataFrame,
+    ret: pd.DataFrame,
+) -> pd.DataFrame:
+    """
+    Give listed assets that a signal cannot rate yet their equal-weight share.
+
+    The rated assets share the rest, so they keep their relative weights and a
+    fully invested signal stays fully invested. Unlisted assets stay at 0.
+    """
+    listed  = ret.loc[lo_wgt.index].notna()
+    missing = listed & signal.loc[lo_wgt.index].isna()
+    share   = 1 / listed.sum(axis=1)
+    rated   = lo_wgt.mul(1 - missing.sum(axis=1) * share, axis=0)
+    return rated + missing.mul(share, axis=0)
 
 
 # ---------------------------------------------------------------------------

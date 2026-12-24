@@ -23,6 +23,11 @@ import pandas_datareader.data as web
 import requests
 import statsmodels.api as sm
 import yfinance as yf
+from pandas.tseries.holiday import (
+    AbstractHolidayCalendar, GoodFriday, Holiday, USLaborDay, USMartinLutherKingJr,
+    USMemorialDay, USPresidentsDay, USThanksgivingDay, nearest_workday, sunday_to_monday,
+)
+from pandas.tseries.offsets import CustomBusinessDay, MonthEnd
 
 from .config import DATA_DIR, ASSETS
 
@@ -128,6 +133,23 @@ _FRED_MACRO_CODES = {
 }
 
 
+def _check_prices(raw: pd.DataFrame) -> None:
+    """
+    Stop if a ticker has no price in the latest month. It would otherwise be
+    dropped from the signals and the optimiser without notice.
+    """
+    last    = pd.to_datetime(raw.apply(pd.Series.last_valid_index))
+    latest  = last.max()
+    missing = last.index[~(last >= latest.replace(day=1))] if last.notna().any() else last.index
+    if len(missing):
+        raise RuntimeError(f"No current prices from yfinance for: {', '.join(missing)}. "
+                           "Try again later, or check the tickers.")
+    behind = last[last < latest]
+    if len(behind):
+        print(f"Prices end before {latest:%Y-%m-%d} for: "
+              + ', '.join(f'{t} ({d:%Y-%m-%d})' for t, d in behind.items()))
+
+
 def load_asset_data_yfinance(
     assets: Optional[list[str]] = None,
     start: str = '2007-01-01',
@@ -170,9 +192,16 @@ def load_asset_data_yfinance(
     # ensure column order matches the requested tickers list
     if isinstance(raw.columns, pd.MultiIndex):
         raw = raw.droplevel(0, axis=1)
-    raw = raw[download_tickers]
+    raw = raw.reindex(columns=download_tickers).dropna(how='all')
     raw.index = pd.to_datetime(raw.index)
     raw.index.name = 'Date'
+
+    # Until the close, today's row holds live prices
+    now = pd.Timestamp.now(tz='America/New_York').tz_localize(None)
+    if now.hour < 17:
+        raw = raw[raw.index < now.normalize()]
+
+    _check_prices(raw)
 
     df = raw[assets].resample('BM').last()
 
@@ -187,7 +216,8 @@ def load_asset_data_yfinance(
         series = web.DataReader(fred_code, 'fred', start=start, **kwargs)
         macro_parts[name] = series.iloc[:, 0]  # keep as % (consistent with Excel source)
 
-    macro_raw = pd.DataFrame(macro_parts)
+    # FRED dates months by their first day; align to month-end before joining dp
+    macro_raw = pd.DataFrame(macro_parts).resample('BM').last()
 
     # Dividend-price ratio (dp): approximate from S&P 500 ETF (VOO / SPY)
     # Trailing 12-month dividend yield in %, consistent with Excel source
@@ -204,9 +234,7 @@ def load_asset_data_yfinance(
     else:
         macro_raw['dp'] = np.nan
 
-    macro_df = macro_raw.resample('BM').last()
-
-    return df, macro_df, raw
+    return df, macro_raw, raw
 
 
 # ---------------------------------------------------------------------------
@@ -304,7 +332,8 @@ def load_asset_data_alphavantage(
         series = web.DataReader(fred_code, 'fred', start=start, **kwargs)
         macro_parts[name] = series.iloc[:, 0]
 
-    macro_raw = pd.DataFrame(macro_parts)
+    # FRED dates months by their first day; align to month-end before joining dp
+    macro_raw = pd.DataFrame(macro_parts).resample('BM').last()
 
     # Dividend-price ratio (dp)
     sp_ticker = 'VOO' if 'VOO' in assets else 'SPY'
@@ -330,9 +359,7 @@ def load_asset_data_alphavantage(
     else:
         macro_raw['dp'] = np.nan
 
-    macro_df = macro_raw.resample('BM').last()
-
-    return df, macro_df, raw
+    return df, macro_raw, raw
 
 
 # ---------------------------------------------------------------------------
@@ -427,7 +454,8 @@ def load_asset_data_eodhd(
         series = web.DataReader(fred_code, 'fred', start=start, **kwargs)
         macro_parts[name] = series.iloc[:, 0]
 
-    macro_raw = pd.DataFrame(macro_parts)
+    # FRED dates months by their first day; align to month-end before joining dp
+    macro_raw = pd.DataFrame(macro_parts).resample('BM').last()
 
     # Dividend-price ratio (dp) from EODHD dividends
     sp_ticker = 'VOO' if 'VOO' in assets else 'SPY'
@@ -454,9 +482,7 @@ def load_asset_data_eodhd(
     else:
         macro_raw['dp'] = np.nan
 
-    macro_df = macro_raw.resample('BM').last()
-
-    return df, macro_df, raw
+    return df, macro_raw, raw
 
 
 # ---------------------------------------------------------------------------
@@ -478,6 +504,63 @@ def build_returns(
     ret = df.pct_change().sub(rf_, axis=0)[1:]
     price = np.cumprod(1 + ret) * 1000
     return ret, price
+
+
+class _NYSECalendar(AbstractHolidayCalendar):
+    """Scheduled NYSE holidays (one-off closures are not known in advance)."""
+    rules = [
+        Holiday('New Year', month=1, day=1, observance=sunday_to_monday),
+        USMartinLutherKingJr,
+        USPresidentsDay,
+        GoodFriday,
+        USMemorialDay,
+        Holiday('Juneteenth', month=6, day=19, start_date='2022-01-01', observance=nearest_workday),
+        Holiday('Independence Day', month=7, day=4, observance=nearest_workday),
+        USLaborDay,
+        USThanksgivingDay,
+        Holiday('Christmas', month=12, day=25, observance=nearest_workday),
+    ]
+
+
+def _trading_days_left(day: pd.Timestamp) -> int:
+    """Trading days after `day` until the end of its month."""
+    return len(pd.date_range(day + pd.Timedelta(days=1), day + MonthEnd(0),
+                             freq=CustomBusinessDay(calendar=_NYSECalendar())))
+
+
+def build_signal_prices(
+    df: pd.DataFrame,
+    raw: pd.DataFrame,
+    lag: int,
+) -> tuple[pd.DataFrame, pd.Timestamp, bool]:
+    """
+    Prices behind each month's signals: the close `lag` trading days before
+    month-end, so that the trade can be made at the month-end close. While that
+    day has not come yet, the current month uses its latest close.
+
+    Returns
+    -------
+    prices      : monthly prices, labelled with the same month-ends as df
+    signal_date : date of the prices in the latest row
+    provisional : True while the latest row can still change
+    """
+    if lag < 0:
+        raise ValueError(f'lag must be 0 or more, got {lag}')
+
+    daily     = raw[df.columns].dropna(how='all')
+    days_left = _trading_days_left(daily.index[-1])
+    if lag == 0:
+        return df, daily.index[-1], days_left > 0
+    if daily.index.to_series().diff().median() > pd.Timedelta(days=5):
+        raise ValueError('lag needs daily prices, but this data source is monthly')
+
+    month_end      = daily.index.searchsorted(df.index, side='right') - 1
+    month_end[-1] += days_left
+    signal_day     = np.minimum(month_end - lag, len(daily) - 1)
+
+    prices = daily.ffill().iloc[signal_day.clip(0)].set_axis(df.index)
+    prices[signal_day < 0] = np.nan
+    return prices, daily.index[signal_day[-1]], days_left > lag
 
 
 def build_market_states(
@@ -599,6 +682,7 @@ def load_all(
     source: str = 'excel',
     av_api_key: Optional[str] = None,
     eodhd_api_key: Optional[str] = None,
+    lag: int = 0,
 ) -> dict:
     """
     Load and assemble all datasets.
@@ -612,13 +696,16 @@ def load_all(
     source         : 'excel' (default), 'yfinance', 'alphavantage', or 'eodhd'
     av_api_key     : Alpha Vantage API key (required when source='alphavantage')
     eodhd_api_key  : EODHD API key (required when source='eodhd')
+    lag            : trading days from the signal to the month-end trade
 
     Returns
     -------
     dict with keys:
         fivefactor, riskfree, mkt_daily,
         df, macro_df, raw,
-        ret, price,
+        ret, price              : month-end to month-end, earned by the portfolios
+        signal_ret              : returns behind the signals and risk estimates
+        signal_date, provisional: see build_signal_prices()
         mkt, vol,
         macrofactor, sevenfactor
     """
@@ -644,6 +731,8 @@ def load_all(
         df, macro_df, raw = load_asset_data(filepath=data_file, assets=assets)
 
     ret, price                      = build_returns(df, riskfree)
+    signal_df, signal_date, provisional = build_signal_prices(df, raw, lag)
+    signal_ret, _                   = build_returns(signal_df, riskfree)
     mkt, vol                        = build_market_states(fivefactor, mkt_daily)
     macrofactor                     = build_macro_factors(macro_df)
     sevenfactor                     = build_seven_factor(fivefactor, raw, riskfree)
@@ -652,6 +741,7 @@ def load_all(
         fivefactor=fivefactor, riskfree=riskfree, mkt_daily=mkt_daily,
         df=df, macro_df=macro_df, raw=raw,
         ret=ret, price=price,
+        signal_ret=signal_ret, signal_date=signal_date, provisional=provisional,
         mkt=mkt, vol=vol,
         macrofactor=macrofactor, sevenfactor=sevenfactor,
     )

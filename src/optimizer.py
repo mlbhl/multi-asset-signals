@@ -16,6 +16,7 @@ import cvxpy as cp
 def risk_model(
     ret: pd.DataFrame,
     shrinkage: float = 0.5,
+    min_assets: int = 0,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
     Estimate monthly volatilities, (shrunk) correlations, and covariances.
@@ -24,6 +25,8 @@ def risk_model(
     ----------
     ret       : monthly return DataFrame
     shrinkage : correlation shrinkage factor toward identity matrix (0 = no shrinkage)
+    min_assets: keep only months where at least this many assets have 60 months
+                of returns (0 = all assets); the other assets are NaN that month
 
     Returns
     -------
@@ -31,23 +34,21 @@ def risk_model(
     corr_shrunk: shrunk correlation DataFrame     (MultiIndex: date × asset)
     cov_shrunk : shrunk covariance DataFrame      (MultiIndex: date × asset)
     """
-    vols = (ret.rolling(24).std() * np.sqrt(12)).dropna()
-    corr = ret.rolling(60).corr().dropna()
-    # Align vol start date to correlation start
-    vols = vols[corr.index.get_level_values(0).min():]
+    usable = ret.notna().rolling(60).sum() == 60
+    dates  = usable.index[usable.sum(axis=1) >= (min_assets or ret.shape[1])]
 
-    identity = np.eye(len(ret.columns))
-    dates    = vols.index
+    vols = (ret.rolling(24).std() * np.sqrt(12)).where(usable).loc[dates]
+    corr = ret.rolling(60).corr()
 
-    corr_shrunk = pd.DataFrame(0.0, index=corr.index, columns=corr.columns)
-    cov_shrunk  = pd.DataFrame(0.0, index=corr.index, columns=corr.columns)
-
+    corr_shrunk, cov_shrunk = {}, {}
     for t in dates:
-        c   = corr.loc[t].values
-        cs  = (1 - shrinkage) * c + shrinkage * identity
-        corr_shrunk.loc[t] = cs
-        v   = vols.loc[t].values
-        cov_shrunk.loc[t]  = cs * np.outer(v, v)
+        c  = corr.loc[t]
+        cs = (1 - shrinkage) * c + shrinkage * np.eye(len(c))
+        corr_shrunk[t] = cs
+        cov_shrunk[t]  = cs * np.outer(vols.loc[t], vols.loc[t])
+
+    corr_shrunk = pd.concat(corr_shrunk)
+    cov_shrunk  = pd.concat(cov_shrunk)
 
     return vols, corr_shrunk, cov_shrunk
 
@@ -70,9 +71,7 @@ def _mvo(
     bm: Optional[np.ndarray] = None,
     min_cons: Optional[np.ndarray] = None,
     max_cons: Optional[np.ndarray] = None,
-    min_eq_cons: Optional[float] = None,
-    max_eq_cons: Optional[float] = None,
-    n_eq: Optional[int] = None,
+    group_cons: Optional[list[tuple[list[str], float, float]]] = None,
     ar_cons: Optional[float] = None,
     vol_cons: Optional[float] = None,
     to_cons: Optional[float] = None,
@@ -90,9 +89,7 @@ def _mvo(
     bm           : benchmark weights (for active-share / TE constraints)
     min_cons     : per-asset lower bounds (array)
     max_cons     : per-asset upper bounds (array)
-    min_eq_cons  : minimum total equity allocation
-    max_eq_cons  : maximum total equity allocation
-    n_eq         : number of equity assets (first n_eq in the weight vector)
+    group_cons   : (assets, min, max) limits on the total weight of asset groups
     ar_cons      : maximum active share (0-1 scale)
     vol_cons     : maximum annualised volatility (%, e.g. 10 → 10%)
     to_cons      : maximum one-way monthly turnover (%, e.g. 10 → 10%)
@@ -113,10 +110,9 @@ def _mvo(
     cons.append(x >= (0.01 if min_cons is None else min_cons))
     cons.append(x <= (0.50 if max_cons is None else max_cons))
 
-    if min_eq_cons is not None and n_eq is not None:
-        cons.append(cp.sum(x[:n_eq]) >= min_eq_cons)
-    if max_eq_cons is not None and n_eq is not None:
-        cons.append(cp.sum(x[:n_eq]) <= max_eq_cons)
+    for members, lower, upper in group_cons or []:
+        total = cp.sum(x[exp_ret.index.isin(members)])
+        cons += [total >= lower, total <= upper]
 
     if ar_cons is not None and bm is not None:
         cons.append(cp.sum(cp.abs(x - bm)) <= 2 * ar_cons)
@@ -153,14 +149,11 @@ def generate_opt_weight(
     vols: pd.DataFrame,
     corrs: pd.DataFrame,
     covs: pd.DataFrame,
-    strategy: str,
     h_period: int = 1,
-    bm: Optional[np.ndarray] = None,
-    min_cons: Optional[np.ndarray] = None,
-    max_cons: Optional[np.ndarray] = None,
-    min_eq_cons: Optional[float] = None,
-    max_eq_cons: Optional[float] = None,
-    n_eq: Optional[int] = None,
+    bm: Optional[pd.DataFrame] = None,
+    min_cons: Optional[pd.Series] = None,
+    max_cons: Optional[pd.Series] = None,
+    group_cons: Optional[list[tuple[list[str], float, float]]] = None,
     ar_cons: Optional[float] = None,
     vol_cons: Optional[float] = None,
     to_cons: Optional[float] = None,
@@ -170,14 +163,18 @@ def generate_opt_weight(
     """
     Generate rolling optimal portfolio weights.
 
+    Each month uses only the assets that risk_model() could estimate; the
+    others get a weight of 0.
+
     Parameters
     ----------
     exp_rets  : expected return signals (from combined strategy weights)
     vols      : annualised volatility estimates from risk_model()
     corrs     : shrunk correlation estimates from risk_model()
     covs      : shrunk covariance estimates from risk_model()
-    strategy  : 'BM' (passive benchmark) or 'SIGNAL' (MVO using signals)
     h_period  : weight-smoothing holding period (months)
+    bm        : benchmark weights by date
+    min_cons, max_cons : weight limits by asset
     start_date: optional start date filter for output weights
 
     Returns
@@ -204,35 +201,31 @@ def generate_opt_weight(
         covs_.rename(index={last_cov: last_reb},  level=0, inplace=True)
 
     rows = []
-    prev_wgt: Optional[np.ndarray] = None
+    prev_wgt: Optional[pd.Series] = None
 
     for t in reb_date:
-        er  = exp_rets.loc[t]
-        cov = covs_.loc[t].values if t in covs_.index.get_level_values(0) else None
+        solved = None
+        assets = exp_rets.columns
+        if t in covs_.index.get_level_values(0):
+            cov    = covs_.loc[t].dropna(how='all').dropna(how='all', axis=1)
+            assets = cov.index
+            solved = _mvo(
+                exp_rets.loc[t, assets], cov.values,
+                prev=None if prev_wgt is None else prev_wgt[assets].values,
+                bm=None if bm is None else bm.loc[t, assets].values,
+                min_cons=None if min_cons is None else min_cons[assets].values,
+                max_cons=None if max_cons is None else max_cons[assets].values,
+                group_cons=group_cons,
+                ar_cons=ar_cons, vol_cons=vol_cons,
+                to_cons=to_cons, te_cons=te_cons,
+            )
+        if solved is None:
+            print(f"  {t:%Y-%m}: no solution, using benchmark weights")
+            solved = _bm_weights(exp_rets.loc[t, assets],
+                                 None if bm is None else bm.loc[t, assets].values)
 
-        if strategy == 'BM':
-            wt = _bm_weights(er, bm)
-
-        elif strategy == 'SIGNAL':
-            if cov is None:
-                wt = _bm_weights(er, bm)
-            else:
-                solved = _mvo(
-                    er, cov,
-                    prev=prev_wgt, bm=bm,
-                    min_cons=min_cons, max_cons=max_cons,
-                    min_eq_cons=min_eq_cons, max_eq_cons=max_eq_cons,
-                    n_eq=n_eq,
-                    ar_cons=ar_cons, vol_cons=vol_cons,
-                    to_cons=to_cons, te_cons=te_cons,
-                )
-                wt = solved if solved is not None else _bm_weights(er, bm)
-            prev_wgt = wt
-
-        else:
-            raise ValueError(f"Unknown strategy: {strategy!r}")
-
-        rows.append(pd.DataFrame([wt], index=[t], columns=exp_rets.columns))
+        prev_wgt = pd.Series(solved, index=assets).reindex(exp_rets.columns, fill_value=0.0)
+        rows.append(prev_wgt.to_frame(t).T)
 
     weights = pd.concat(rows)
     weights = weights.rolling(h_period, min_periods=h_period).mean().dropna()

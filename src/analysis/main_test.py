@@ -1,101 +1,44 @@
 """
-run_main_test.py — Section 3: Main Results
+main_test.py — Section 3: Main Results
 
 Generates signal-based portfolios and performance statistics.
 Output saved to: results/main_test_YYYYMMDD.xlsx
 """
 from __future__ import annotations
 
-import argparse
-import os
-import warnings
-warnings.filterwarnings('ignore')
-
-from dotenv import load_dotenv
-load_dotenv()
-
 from datetime import date
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib.dates as mdates
-import seaborn as sns
-import statsmodels.api as sm
-from scipy.linalg import sqrtm
-import cvxpy as cp
 
-from src.config import DEFAULT_CONFIG, RESULTS_DIR, ASSET_TITLES
-from src.data_loader import load_all
+from src.config import DEFAULT_CONFIG, RESULTS_DIR, ModelConfig
 from src.performance import summary_stats, factor_reg, rebase
 from src.portfolio import generate_results, test_signal
 
 
 # ============================================================
-# CLI
-# ============================================================
-def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description='Run main signal-portfolio test')
-    p.add_argument('--proxy',   type=str,  default=None,
-                   help='Proxy URL, e.g. http://host:port')
-    p.add_argument('--source',  type=str,  default='excel',
-                   choices=['excel', 'yfinance', 'alphavantage', 'eodhd'],
-                   help='Data source: excel (default), yfinance, alphavantage, or eodhd')
-    p.add_argument('--av-api-key', type=str,
-                   default=os.environ.get('ALPHA_VANTAGE_API_KEY'),
-                   help='Alpha Vantage API key (default: from .env)')
-    p.add_argument('--eodhd-api-key', type=str,
-                   default=os.environ.get('EODHD_API_KEY'),
-                   help='EODHD API key (default: from .env)')
-    p.add_argument('--no-chart', action='store_true',
-                   help='Skip chart rendering')
-    return p.parse_args()
-
-
-# ============================================================
-# Excel export helper
-# ============================================================
-def _fmt_float(writer: pd.ExcelWriter, sheet: str, df: pd.DataFrame) -> None:
-    """Apply 4dp float format to a sheet."""
-    ws = writer.sheets[sheet]
-    fmt = writer.book.add_format({'num_format': '0.0000'})
-    for col_num in range(1, df.shape[1] + 1):
-        ws.set_column(col_num, col_num, 14, fmt)
-
-
-# ============================================================
 # Main
 # ============================================================
-def main() -> None:
-    args = parse_args()
-
-    # ------------------------------------------------------------------
-    # 1. Load data
-    # ------------------------------------------------------------------
-    print("Loading data …")
-    data = load_all(proxy=args.proxy, source=args.source,
-                    av_api_key=getattr(args, 'av_api_key', None),
-                    eodhd_api_key=getattr(args, 'eodhd_api_key', None))
-
+def run(data: dict, config: ModelConfig = DEFAULT_CONFIG, chart: bool = True) -> None:
     ret        = data['ret']
     price      = data['price']
     sevenfactor= data['sevenfactor']
 
     # ------------------------------------------------------------------
-    # 2. Asset statistics
+    # 1. Asset statistics
     # ------------------------------------------------------------------
     print("Computing asset statistics …")
     asset_stats = summary_stats(price)
 
     # ------------------------------------------------------------------
-    # 3. Generate main results
+    # 2. Generate main results
     # ------------------------------------------------------------------
     print("Generating portfolios …")
-    config = DEFAULT_CONFIG
-
     (weights_ls, turnovers_ls, portfolios_ls, portfolios_cost_ls,
-     weights_lo, turnovers_lo, portfolios_lo, portfolios_cost_lo) = generate_results(ret, config)
+     weights_lo, turnovers_lo, portfolios_lo, portfolios_cost_lo) = generate_results(
+        ret, config, signal_ret=data['signal_ret'])
 
     picks_ls = pd.DataFrame({k: portfolios_cost_ls[k]
                              for k in ['mom', 'rev', 'seas', 'ftrd', 'strd', 'comb']})
@@ -106,7 +49,7 @@ def main() -> None:
     TRIM = 5
 
     # ------------------------------------------------------------------
-    # 4. Signal efficacy
+    # 3. Signal efficacy
     # ------------------------------------------------------------------
     print("Computing signal efficacy …")
     signal_efficacy = pd.DataFrame()
@@ -117,12 +60,12 @@ def main() -> None:
         signal_efficacy = pd.concat([signal_efficacy, tester], axis=1)
 
     # ------------------------------------------------------------------
-    # 5. Signal correlations
+    # 4. Signal correlations
     # ------------------------------------------------------------------
     signal_corr = pd.DataFrame(portfolios_ls).pct_change().corr()
 
     # ------------------------------------------------------------------
-    # 6. Seasonality
+    # 5. Seasonality
     # ------------------------------------------------------------------
     signal_season = pd.DataFrame()
     for name, pf in portfolios_ls.items():
@@ -135,7 +78,7 @@ def main() -> None:
     signal_season.index.name = 'month'
 
     # ------------------------------------------------------------------
-    # 7. Performance statistics
+    # 6. Performance statistics
     # ------------------------------------------------------------------
     print("Computing performance statistics …")
     pf_cost_ls = pd.DataFrame(portfolios_cost_ls)
@@ -165,7 +108,7 @@ def main() -> None:
     stats_lo_postgfc = _stats_lo(pf_cost_lo.dropna()['2011':], turn_lo.dropna()['2011':], bm_series)
 
     # ------------------------------------------------------------------
-    # 8. Factor regression (7-factor model)
+    # 7. Factor regression (7-factor model)
     # ------------------------------------------------------------------
     print("Running factor regressions …")
     FF7 = ['MKT', 'SMB', 'HML', 'RMW', 'CMA', 'TERM', 'DEF']
@@ -191,14 +134,14 @@ def main() -> None:
     ff7_lo = _ff7_table(pf_cost_lo)
 
     # ------------------------------------------------------------------
-    # 9. Charts (optional)
+    # 8. Charts (optional)
     # ------------------------------------------------------------------
-    if not args.no_chart:
+    if chart:
         print("Rendering charts …")
         _plot_main(picks_ls, picks_lo, RESULTS_DIR)
 
     # ------------------------------------------------------------------
-    # 10. Excel export
+    # 9. Excel export
     # ------------------------------------------------------------------
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     out_path = RESULTS_DIR / f"main_test_{date.today():%Y%m%d}.xlsx"
@@ -232,8 +175,6 @@ def main() -> None:
             _write(weights_ls[sig], f'weights_ls_{sig}_hist')
             _write(weights_lo[sig], f'weights_lo_{sig}_hist')
 
-    print("Done.")
-
 
 # ============================================================
 # Chart helpers
@@ -254,7 +195,7 @@ def _plot_main(picks_ls: pd.DataFrame, picks_lo: pd.DataFrame, out_dir: Path) ->
     ax3.plot(rebase(picks_ls), linewidth=1)
     ax3.set_title('Long-short (since inception)', fontsize=10)
     ax3.legend(picks_ls.columns, loc='upper left', fontsize=8)
-    ax3.xaxis.set_major_locator(mdates.YearLocator(base=10))
+    ax3.xaxis.set_major_locator(mdates.AutoDateLocator(maxticks=8))
     ax3.xaxis.set_major_formatter(mdates.DateFormatter('%Y'))
 
     ax4.plot(rebase(picks_ls, custom_start), linewidth=1)
@@ -266,7 +207,3 @@ def _plot_main(picks_ls: pd.DataFrame, picks_lo: pd.DataFrame, out_dir: Path) ->
     plt.tight_layout()
     fig.savefig(out_dir / f"chart_cumulative_{date.today():%Y%m%d}.png", dpi=150)
     plt.close(fig)
-
-
-if __name__ == '__main__':
-    main()

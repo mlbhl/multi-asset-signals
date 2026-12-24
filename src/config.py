@@ -4,7 +4,6 @@ config.py — Project-level constants and model configuration.
 from __future__ import annotations
 from dataclasses import dataclass, replace as dc_replace
 from pathlib import Path
-import numpy as np
 
 # ---------------------------------------------------------------------------
 # Paths
@@ -16,18 +15,28 @@ RESULTS_DIR = ROOT_DIR / 'results'
 # ---------------------------------------------------------------------------
 # Asset universe
 # ---------------------------------------------------------------------------
-ASSETS = [
-    'VOO', 'QQQ', 'IWM', 'IDEV', 'IEMG',    # Global Equity (5)
-    'VGIT', 'VGLT', 'LQD', 'HYG', 'BNDX',   # Global Bonds  (5)
-    'GSG', 'GLD', 'IYR',                      # Alternatives  (3)
-]
-N_EQUITY = 5   # first N_EQUITY assets are equity (used in optimiser constraints)
+ASSET_GROUPS = {
+    'Global Equity': ['VOO', 'QQQ', 'IWM', 'EFA', 'EEM'],
+    'Global Bond':   ['VGIT', 'VGLT', 'LQD', 'HYG', 'BNDX'],
+    'Alternatives':  ['GSG', 'GLD', 'IYR'],
+}
+ASSETS = [asset for members in ASSET_GROUPS.values() for asset in members]
 
-ASSET_TITLES = [
-    'S&P 500', 'NASDAQ 100', 'Russell 2000', 'MSCI World ex USA', 'MSCI EM',
-    'US Treasury-Mid', 'US Treasury-Long', 'US IG', 'US HY', 'Global ex-US Bond',
-    'Commodities', 'Gold', 'REITs',
-]
+ASSET_TITLES = {
+    'VOO':  'S&P 500',
+    'QQQ':  'NASDAQ 100',
+    'IWM':  'Russell 2000',
+    'EFA':  'MSCI EAFE',
+    'EEM':  'MSCI EM',
+    'VGIT': 'US Treasury-Mid',
+    'VGLT': 'US Treasury-Long',
+    'LQD':  'US IG',
+    'HYG':  'US HY',
+    'BNDX': 'Global ex-US Bond',
+    'GSG':  'Commodities',
+    'GLD':  'Gold',
+    'IYR':  'REITs',
+}
 
 # ---------------------------------------------------------------------------
 # Default model parameters
@@ -56,8 +65,24 @@ class ModelConfig:
     quantile: str = 'tercile'   # 'median' | 'tercile' | 'quartile' | 'quintile' | 'decile'
 
     # --- Signals to combine into 'comb' portfolio ---
-    # comb_signals: tuple[str, ...] = ('mom', 'rev', 'seas', 'ftrd', 'strd')
-    comb_signals: tuple[str, ...] = ('mom', 'seas', 'strd')
+    comb_signals: tuple[str, ...] = ('mom', 'rev', 'seas', 'ftrd', 'strd')
+
+    # --- Minimum breadth ---
+    # A signal trades only in months when at least this many assets have it
+    # (0 = no minimum). 'comb' averages whichever signals trade that month.
+    # The optimiser likewise starts once this many assets have a full risk
+    # history (0 = all of them).
+    min_signal_assets: int = 0
+
+    # --- Missing signals (long-only) ---
+    # Weight of a listed asset that a signal cannot rate yet: its equal-weight
+    # share (True), or 0 as if the signal had rated it low (False).
+    neutral_missing: bool = False
+
+    # --- Implementation lag ---
+    # Trades are made at the month-end close, on signals from the close this
+    # many trading days earlier (needs daily prices)
+    lag: int = 0
 
     # --- Transaction costs (one-way) ---
     tcost: float = 0.001
@@ -70,39 +95,27 @@ class ModelConfig:
 DEFAULT_CONFIG = ModelConfig()
 
 # ---------------------------------------------------------------------------
-# Target-date fund benchmark weights
+# Optimiser limits: (min, max) portfolio weight
 # ---------------------------------------------------------------------------
-# Original spec had 15-element arrays; the last 2 (0.02 each, non-investable
-# components) have been removed and remaining weights renormalized to sum = 1.
-_BMS_RAW: dict[str, np.ndarray] = {
-    'b2055': np.array([0.077, 0.3962, 0.1698, 0.0104, 0.0508,
-                       0.0177, 0.0088, 0.0394, 0.0510, 0.0255,
-                       0.0085, 0.0840, 0.0210]),
-    'b2050': np.array([0.072, 0.3704, 0.1588, 0.0097, 0.0475,
-                       0.0165, 0.0082, 0.0368, 0.0660, 0.0330,
-                       0.0110, 0.1040, 0.0260]),
-    'b2045': np.array([0.068, 0.3499, 0.1499, 0.0092, 0.0449,
-                       0.0156, 0.0077, 0.0348, 0.0780, 0.0390,
-                       0.0130, 0.1200, 0.0300]),
-    'b2040': np.array([0.0635, 0.3267, 0.1400, 0.0086, 0.0419,
-                       0.0146, 0.0072, 0.0325, 0.0960, 0.0480,
-                       0.0160, 0.1400, 0.0350]),
-    'b2035': np.array([0.0595, 0.3061, 0.1312, 0.0081, 0.0393,
-                       0.0136, 0.0068, 0.0304, 0.1080, 0.0540,
-                       0.0180, 0.1560, 0.0390]),
-    'b2030': np.array([0.0535, 0.2753, 0.1180, 0.0072, 0.0353,
-                       0.0123, 0.0061, 0.0274, 0.1260, 0.0630,
-                       0.0210, 0.1800, 0.0450]),
-    'b2020': np.array([0.034,  0.1749, 0.0750, 0.0046, 0.0224,
-                       0.0078, 0.0039, 0.0174, 0.1860, 0.0930,
-                       0.0310, 0.2560, 0.0640]),
+ASSET_LIMITS = {
+    'VOO':  (0.04, 0.12),
+    'QQQ':  (0.04, 0.12),
+    'IWM':  (0.04, 0.12),
+    'EFA':  (0.04, 0.12),
+    'EEM':  (0.04, 0.12),
+    'VGIT': (0.04, 0.12),
+    'VGLT': (0.04, 0.12),
+    'LQD':  (0.04, 0.12),
+    'HYG':  (0.04, 0.12),
+    'BNDX': (0.04, 0.12),
+    'GSG':  (0.04, 0.12),
+    'GLD':  (0.04, 0.12),
+    'IYR':  (0.04, 0.12),
 }
-BMS: dict[str, np.ndarray] = {k: v / v.sum() for k, v in _BMS_RAW.items()}
 
-PORTFOLIO_NAMES = ['t2055', 't2050', 't2045', 't2040', 't2035', 't2030', 't2020']
-
-# Allocation constraint multipliers (applied to BM weights)
-UP_SCALE         = 1.2
-DOWN_SCALE       = 0.8
-SPEC_UP_SCALE    = {1: 1.1}   # index 1 (QQQ): tighter upper bound
-SPEC_DOWN_SCALE  = {1: 0.9}   # index 1 (QQQ): tighter lower bound
+# Total weight of each group; (0.00, 1.00) means no group limit
+GROUP_LIMITS = {
+    'Global Equity': (0.20, 0.80),
+    'Global Bond':   (0.20, 0.80),
+    'Alternatives':  (0.00, 0.40),
+}

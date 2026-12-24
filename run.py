@@ -1,0 +1,126 @@
+"""
+run.py — Run one or more analyses on a single data load
+
+  python run.py main                     Section 3: main results
+  python run.py robustness               Section 4: robustness checks
+  python run.py driving                  Section 5: driving forces
+  python run.py optimized                Section 6: optimised portfolio vs. benchmark
+  python run.py charts                   portfolio and signal charts
+  python run.py main charts              several at once
+  python run.py all                      everything
+
+Outputs are saved to results/ with the run date in the file name.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import warnings
+warnings.filterwarnings('ignore')
+
+import matplotlib
+matplotlib.use('Agg')
+from dotenv import load_dotenv
+load_dotenv()
+
+from src.analysis import charts, driving_forces, main_test, optimized_port, robustness
+from src.config import DEFAULT_CONFIG
+from src.data_loader import load_all
+
+
+# ETFs launched on different dates, so signals and the optimiser wait until 10
+# assets have enough history, and an asset without a signal counts as neutral.
+# Signals are made the day before month-end and traded at the month-end close.
+SOURCE_CONFIGS = {
+    'yfinance': DEFAULT_CONFIG.replace(min_signal_assets=10, neutral_missing=True, lag=1),
+}
+
+ANALYSES = {
+    'main':       lambda data, cfg, a: main_test.run(data, cfg, chart=not a.no_chart),
+    'robustness': lambda data, cfg, a: robustness.run(
+        data, cfg, n_samples=a.n_universe_samples, n_assets=a.n_sampled_assets, seed=a.seed),
+    'driving':    lambda data, cfg, a: driving_forces.run(data, cfg),
+    'optimized':  lambda data, cfg, a: optimized_port.run(
+        data, cfg, h_period=a.h_period, shrinkage=a.shrinkage, to_cons=a.to_cons,
+        start=a.start_date or ('2016' if a.source == 'excel' else None),
+        chart=not a.no_chart),
+    'charts':     lambda data, cfg, a: charts.run(
+        data, cfg, alloc_start=a.alloc_start, signal_start=a.signal_start),
+}
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description='Run multi-asset signal analyses')
+    p.add_argument('analyses', nargs='+', choices=[*ANALYSES, 'all'], help='Analyses to run')
+
+    g = p.add_argument_group('data')
+    g.add_argument('--proxy', default=None, help='Proxy URL, e.g. http://host:port')
+    g.add_argument('--source', default='excel',
+                   choices=['excel', 'yfinance', 'alphavantage', 'eodhd'],
+                   help='Data source (default: excel)')
+    g.add_argument('--av-api-key', default=os.environ.get('ALPHA_VANTAGE_API_KEY'),
+                   help='Alpha Vantage API key (default: from .env)')
+    g.add_argument('--eodhd-api-key', default=os.environ.get('EODHD_API_KEY'),
+                   help='EODHD API key (default: from .env)')
+
+    g.add_argument('--lag', type=int, default=None,
+                   help='Trading days from the signal to the month-end trade; needs '
+                        'daily prices (default: 1 for yfinance, otherwise 0)')
+
+    g = p.add_argument_group('main, optimized')
+    g.add_argument('--no-chart', action='store_true', help='Skip chart rendering')
+
+    g = p.add_argument_group('robustness')
+    g.add_argument('--seed', type=int, default=42,
+                   help='Random seed for universe sampling (default: 42)')
+    g.add_argument('--n-universe-samples', type=int, default=20,
+                   help='Number of random universe sub-samples (default: 20)')
+    g.add_argument('--n-sampled-assets', type=int, default=10,
+                   help='Assets per random sub-sample (default: 10)')
+
+    g = p.add_argument_group('optimized')
+    g.add_argument('--h-period', type=int, default=1,
+                   help='Weight-smoothing holding period in months (default: 1)')
+    g.add_argument('--shrinkage', type=float, default=0.5,
+                   help='Correlation shrinkage factor, 0=none, 1=full (default: 0.5)')
+    g.add_argument('--to-cons', type=float, default=10.0,
+                   help='Max one-way monthly turnover in %% (default: 10)')
+    g.add_argument('--start-date', default=None,
+                   help='Chart / stats start year (default: 2016 for excel, '
+                        'otherwise the first optimised month)')
+
+    g = p.add_argument_group('charts')
+    g.add_argument('--alloc-start', default=None,
+                   help='Allocation chart start (default: 4 years before the last data year)')
+    g.add_argument('--signal-start', default=None,
+                   help='Signal history start (default: 2 years before the last data year)')
+    return p.parse_args()
+
+
+def main() -> None:
+    args  = parse_args()
+    names = list(ANALYSES) if 'all' in args.analyses else list(dict.fromkeys(args.analyses))
+
+    config = SOURCE_CONFIGS.get(args.source, DEFAULT_CONFIG)
+    if args.lag is not None:
+        config = config.replace(lag=args.lag)
+
+    print("Loading data …")
+    data = load_all(proxy=args.proxy, source=args.source,
+                    av_api_key=args.av_api_key, eodhd_api_key=args.eodhd_api_key,
+                    lag=config.lag)
+
+    if config.min_signal_assets:
+        print(f"Each signal needs at least {config.min_signal_assets} assets")
+    if config.lag:
+        print(f"Signals are made {config.lag} trading day(s) before the month-end trade")
+
+    for name in names:
+        print(f"\n=== {name} ===")
+        ANALYSES[name](data, config, args)
+
+    print("\nDone.")
+
+
+if __name__ == '__main__':
+    main()

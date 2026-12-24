@@ -1,0 +1,238 @@
+"""
+optimized_port.py — Section 6: Optimised Portfolio (MVO)
+
+Uses combined signal weights as expected returns and a shrinkage covariance
+matrix to run a constrained mean-variance optimisation against a single
+benchmark: the equal-weight portfolio of the assets it can hold that month.
+Both portfolios are measured after transaction costs.
+
+An asset can be held once it has the 60 months of returns the risk model needs.
+
+The minimum and maximum weight of each asset and asset group are set in
+src/config.py (ASSET_LIMITS, GROUP_LIMITS).
+
+Output saved to: results/optimized_port_YYYYMMDD.xlsx
+                 results/chart_opt_port_YYYYMMDD.png     performance vs. benchmark
+                 results/chart_opt_weights_YYYYMMDD.png  latest weights and history
+"""
+from __future__ import annotations
+
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+from matplotlib.patches import Patch
+from matplotlib.ticker import PercentFormatter
+
+from src.analysis.charts import (
+    ASSET_COLORS, GRID, GROUP_COLORS, INK, INK_2, STYLE, draw_allocation, weight_label,
+)
+from src.config import (
+    ASSET_GROUPS, ASSET_LIMITS, DEFAULT_CONFIG, GROUP_LIMITS, ModelConfig, RESULTS_DIR,
+)
+from src.performance import summary_stats, rebase
+from src.portfolio import generate_portfolio, generate_results
+from src.optimizer import risk_model, generate_opt_weight
+
+
+# ============================================================
+# Weight limits
+# ============================================================
+def _weight_limits() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    Asset and group limits as (min, max) tables.
+
+    Stops with an error if no portfolio can satisfy them, because the optimiser
+    would otherwise fall back to the benchmark in every month.
+    """
+    assets = pd.DataFrame(ASSET_LIMITS, index=['min', 'max']).T
+    groups = pd.DataFrame(GROUP_LIMITS, index=['min', 'max']).T
+
+    for limits in (assets, groups):
+        bad = limits.index[~limits['min'].between(0, limits['max'])]
+        if len(bad):
+            raise ValueError(f"Limits need 0 <= min <= max: {', '.join(bad)}")
+
+    # Range each group can reach given its own limit and those of its assets
+    reach = pd.DataFrame({g: assets.loc[members].sum() for g, members in ASSET_GROUPS.items()}).T
+    reach['min'] = reach['min'].combine(groups['min'], max)
+    reach['max'] = reach['max'].combine(groups['max'], min)
+
+    bad = reach.index[reach['min'] > reach['max'] + 1e-9]
+    if len(bad):
+        raise ValueError(f"Group limits conflict with the asset limits: {', '.join(bad)}")
+    if reach['min'].sum() > 1 + 1e-9 or reach['max'].sum() < 1 - 1e-9:
+        raise ValueError(
+            f"Weights cannot sum to 100%: the limits allow a total of "
+            f"{reach['min'].sum():.0%} to {reach['max'].sum():.0%}")
+    return assets, groups
+
+
+# ============================================================
+# Main
+# ============================================================
+def run(
+    data: dict,
+    config: ModelConfig = DEFAULT_CONFIG,
+    h_period: int = 1,
+    shrinkage: float = 0.5,
+    to_cons: float = 10.0,
+    start: str | None = None,
+    chart: bool = True,
+) -> None:
+    """
+    h_period  : weight-smoothing holding period (months)
+    shrinkage : correlation shrinkage factor (0 = none, 1 = full)
+    to_cons   : max one-way monthly turnover (%)
+    start     : first year of the charts and statistics (default: first optimised month)
+    """
+    ret        = data['ret']
+    signal_ret = data['signal_ret']
+    asset_limits, group_limits = _weight_limits()
+    asset_limits = asset_limits.loc[ret.columns]
+
+    # ------------------------------------------------------------------
+    # 1. Signal-based expected returns
+    # ------------------------------------------------------------------
+    print("Generating signal weights …")
+    weights_lo, _, _, _ = generate_results(ret, config, 'lo', signal_ret)
+    exp_ret = weights_lo['comb']
+
+    # ------------------------------------------------------------------
+    # 2. Risk model and benchmark
+    # ------------------------------------------------------------------
+    print("Estimating risk model …")
+    vols, corrs, covs = risk_model(signal_ret, shrinkage=shrinkage, min_assets=config.min_signal_assets)
+
+    held   = vols.notna().astype(float)
+    months = exp_ret.index[exp_ret.index >= vols.index[0]]
+    bm_wgt = held.div(held.sum(axis=1), axis=0).reindex(months, method='ffill')
+
+    # ------------------------------------------------------------------
+    # 3. Optimisation
+    # ------------------------------------------------------------------
+    print(f"Optimising from {months[0]:%Y-%m} …")
+    opt_wgt = generate_opt_weight(
+        exp_ret, vols, corrs, covs,
+        h_period=h_period,
+        bm=bm_wgt,
+        min_cons=asset_limits['min'],
+        max_cons=asset_limits['max'],
+        group_cons=[(ASSET_GROUPS[g], lim['min'], lim['max'])
+                    for g, lim in group_limits.iterrows()],
+        to_cons=to_cons,
+    )
+    opt_wgt = opt_wgt.clip(lower=0)   # remove numerically tiny negatives
+    bm_wgt  = bm_wgt.loc[opt_wgt.index]
+    _, opt_idx, opt_turn = generate_portfolio(ret, opt_wgt, tcost=config.tcost)
+    _, bm_idx,  bm_turn  = generate_portfolio(ret, bm_wgt,  tcost=config.tcost)
+
+    # ------------------------------------------------------------------
+    # 4. Performance statistics
+    # ------------------------------------------------------------------
+    print("Computing performance statistics …")
+    names = ['optimized', 'bm']
+    port  = pd.concat([opt_idx, bm_idx], axis=1, keys=names)
+    port  = rebase(port, start)
+    turn  = pd.concat([opt_turn, bm_turn], axis=1, keys=names).loc[port.index]
+
+    stats = pd.concat([
+        summary_stats(port, bm_price=port['bm']),
+        turn.mean().to_frame('avg_turnover').T,
+    ])
+
+    # ------------------------------------------------------------------
+    # 5. Latest weights against the benchmark and the limits
+    # ------------------------------------------------------------------
+    assets = pd.DataFrame({'optimized': opt_wgt.iloc[-1], 'bm': bm_wgt.iloc[-1]})
+    groups = pd.DataFrame({g: assets.loc[members].sum() for g, members in ASSET_GROUPS.items()}).T
+    latest = pd.concat([assets.join(asset_limits), groups.join(group_limits)])
+    latest.insert(2, 'active', latest['optimized'] - latest['bm'])
+    latest['last_ret'] = ret.iloc[-1]
+
+    # ------------------------------------------------------------------
+    # 6. Charts
+    # ------------------------------------------------------------------
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    if chart:
+        with plt.rc_context(STYLE):
+            figures = {
+                'opt_port':    _plot_portfolio(port),
+                'opt_weights': _plot_weights(latest, opt_wgt[start:], weight_label(data)),
+            }
+            for name, fig in figures.items():
+                fig.savefig(RESULTS_DIR / f"chart_{name}_{date.today():%Y%m%d}.png", dpi=150)
+                plt.close(fig)
+
+    # ------------------------------------------------------------------
+    # 7. Excel export
+    # ------------------------------------------------------------------
+    out_path = RESULTS_DIR / f"optimized_port_{date.today():%Y%m%d}.xlsx"
+    print(f"Writing {out_path} …")
+
+    with pd.ExcelWriter(out_path, engine='xlsxwriter') as writer:
+        stats.to_excel(writer,   sheet_name='perf_stats')
+        latest.to_excel(writer,  sheet_name='latest_weights')
+        opt_wgt.to_excel(writer, sheet_name='weights_hist')
+        port.to_excel(writer,    sheet_name='index')
+
+
+# ============================================================
+# Chart helpers
+# ============================================================
+def _plot_portfolio(port: pd.DataFrame) -> plt.Figure:
+    """Cumulative index of both portfolios, and the optimised one relative to the benchmark."""
+    relative = port['optimized'] / port['bm'] - 1
+
+    fig, (ax1, ax2) = plt.subplots(
+        2, 1, figsize=(10, 6.5), sharex=True, gridspec_kw={'height_ratios': [2, 1]})
+
+    ax1.plot(port.index, port['optimized'], color='#257de0', linewidth=2, label='Optimised')
+    ax1.plot(port.index, port['bm'], color=INK_2, linewidth=2, label='Benchmark (equal weight)')
+    ax1.set_title(f'Cumulative excess return after costs, {port.index[0]:%Y-%m} = 1,000')
+    ax1.yaxis.set_major_formatter('{x:,.0f}')
+    ax1.legend(loc='upper left')
+
+    ax2.axhline(0, color=INK, linewidth=1)
+    ax2.plot(relative.index, relative, color='#257de0', linewidth=2)
+    ax2.set_title('Optimised relative to benchmark, cumulative')
+    ax2.yaxis.set_major_formatter(PercentFormatter(1, decimals=1))
+    ax2.set_xlim(port.index[0], port.index[-1])
+
+    fig.tight_layout()
+    return fig
+
+
+def _plot_weights(latest: pd.DataFrame, weights: pd.DataFrame, label: str) -> plt.Figure:
+    """Latest weights against the benchmark and limits, and group weights over time."""
+    assets = latest.loc[weights.columns]
+    x      = np.arange(len(assets))
+
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 8.5))
+
+    ax1.bar(x, assets['max'] - assets['min'], bottom=assets['min'], width=0.84, color=GRID)
+    ax1.bar(x, assets['optimized'], width=0.6, color=[ASSET_COLORS[a] for a in assets.index])
+    ax1.hlines(assets['bm'], x - 0.42, x + 0.42, color=INK, linewidth=1.5)
+    for i, (weight, top) in enumerate(zip(assets['optimized'], assets['max'])):
+        ax1.annotate(f'{weight:.1%}', (i, max(weight, top)), xytext=(0, 4),
+                     textcoords='offset points', ha='center', fontsize=9)
+    ax1.set_xticks(x, assets.index)
+    ax1.set_ylim(0, assets[['optimized', 'bm', 'max']].max().max() * 1.12)
+    ax1.yaxis.set_major_formatter(PercentFormatter(1))
+    ax1.set_ylabel('Weight')
+    ax1.set_title(f'Optimised weights {label}', pad=28)
+    handles = [Patch(color=c, label=f"{g} {latest.loc[g, 'optimized']:.0%}")
+               for g, c in GROUP_COLORS.items()]
+    handles += [Line2D([], [], color=INK, linewidth=1.5, label='Benchmark'),
+                Patch(color=GRID, label='Min-max limit')]
+    ax1.legend(handles=handles, loc='lower left', bbox_to_anchor=(0, 1), ncol=5, borderaxespad=0.3)
+
+    draw_allocation(ax2, weights)
+    ax2.set_ylim(0, 1)
+    ax2.set_title('Optimised weights by asset group', pad=28)
+    ax2.legend(loc='lower left', bbox_to_anchor=(0, 1), ncol=3, borderaxespad=0.3)
+
+    fig.tight_layout()
+    return fig

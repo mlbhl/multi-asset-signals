@@ -1,5 +1,5 @@
 """
-run_robustness.py — Section 4: Robustness Checks (Long-only portfolios)
+robustness.py — Section 4: Robustness Checks (Long-only portfolios)
 
 Tests:
   4.1  Model specifications  (ranking / holding / weighting)
@@ -11,51 +11,37 @@ Output saved to: results/robustness_YYYYMMDD.xlsx
 """
 from __future__ import annotations
 
-import argparse
-import os
 import random
-import warnings
-warnings.filterwarnings('ignore')
-
-from dotenv import load_dotenv
-load_dotenv()
-
 from datetime import date
 from itertools import product
-from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
-from src.config import DEFAULT_CONFIG, ASSETS, RESULTS_DIR
-from src.data_loader import load_all
+from src.config import DEFAULT_CONFIG, ASSETS, ModelConfig, RESULTS_DIR
 from src.performance import summary_stats
-from src.portfolio import generate_results
+from src.portfolio import generate_portfolio, generate_results
+from src.signals import (
+    fill_missing_weight, generate_cs_weight, generate_signal, generate_ts_weight,
+)
+
+
+# Samples with fewer months of portfolio and factor data are skipped
+MIN_MONTHS = 24
 
 
 # ============================================================
-# CLI
+# Shared helper
 # ============================================================
-def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description='Run robustness checks')
-    p.add_argument('--proxy',  type=str,  default=None,
-                   help='Proxy URL, e.g. http://host:port')
-    p.add_argument('--source', type=str,  default='excel',
-                   choices=['excel', 'yfinance', 'alphavantage', 'eodhd'],
-                   help='Data source: excel (default), yfinance, alphavantage, or eodhd')
-    p.add_argument('--av-api-key', type=str,
-                   default=os.environ.get('ALPHA_VANTAGE_API_KEY'),
-                   help='Alpha Vantage API key (default: from .env)')
-    p.add_argument('--eodhd-api-key', type=str,
-                   default=os.environ.get('EODHD_API_KEY'),
-                   help='EODHD API key (default: from .env)')
-    p.add_argument('--seed',   type=int,  default=42,
-                   help='Random seed for universe sampling')
-    p.add_argument('--n-universe-samples', type=int, default=20,
-                   help='Number of random universe sub-samples')
-    p.add_argument('--n-sampled-assets',   type=int, default=10,
-                   help='Assets per random sub-sample')
-    return p.parse_args()
+def _stats(
+    price: pd.Series | pd.DataFrame,
+    bm_price: pd.Series,
+    sevenfactor: pd.DataFrame,
+    rows: list[str],
+) -> pd.DataFrame:
+    """Selected statistics, excluding the last 2 months (factor data lag)."""
+    return summary_stats(
+        pd.DataFrame(price).iloc[:-2], factor_ret=sevenfactor, bm_price=bm_price,
+    ).loc[rows]
 
 
 # ============================================================
@@ -63,14 +49,16 @@ def parse_args() -> argparse.Namespace:
 # ============================================================
 def _test_spec_individual(
     ret: pd.DataFrame,
+    signal_ret: pd.DataFrame,
     sevenfactor: pd.DataFrame,
+    config: ModelConfig,
 ) -> dict[str, pd.DataFrame]:
     """
     Vary ranking period and holding period for each signal individually.
-    All other parameters are held at DEFAULT_CONFIG values.
+    All other parameters are held at their config values.
     """
     STAT_ROWS = ['nsamples', 'ir', 'alpha', 'alpha-t-stat']
-    cfg = DEFAULT_CONFIG.replace(tcost=0.0)
+    cfg = config.replace(tcost=0.0)
 
     grid: dict[str, tuple[list, list]] = {
         'mom':  ([3, 6, 9],            [1, 6, 12, 24, 60]),
@@ -81,11 +69,6 @@ def _test_spec_individual(
     }
     # Map signal name → index in generate_signal return tuple
     sig_idx = {'mom': 0, 'rev': 1, 'seas': 2, 'ftrd': 3, 'strd': 4}
-
-    from src.signals import (
-        generate_signal, generate_cs_weight, generate_ts_weight
-    )
-    from src.portfolio import generate_portfolio
 
     results: dict[str, pd.DataFrame] = {}
 
@@ -101,8 +84,8 @@ def _test_spec_individual(
 
         for r, h in product(ranks, holds):
             # Generate signal with one parameter varied, others at default
-            kw = {f'{sig_name}p': r}
-            sig = generate_signal(ret, **kw)[idx]
+            kw = {f'{sig_name}p': r, 'min_assets': cfg.min_signal_assets}
+            sig = generate_signal(signal_ret, **kw)[idx]
 
             if stype == 'cs':
                 _, lo_wgt = generate_cs_weight(
@@ -110,21 +93,22 @@ def _test_spec_individual(
                 )
             else:
                 _, lo_wgt = generate_ts_weight(sig, holding=h)
+            if cfg.neutral_missing:
+                lo_wgt = fill_missing_weight(lo_wgt, sig, signal_ret)
+
+            if len(lo_wgt.index.intersection(sevenfactor.index)) < MIN_MONTHS:
+                continue   # left empty in the table
 
             pf, _, _ = generate_portfolio(ret, lo_wgt, tcost=0.0)
 
             # Equal-weight benchmark
-            bm_wgt = ret.loc[lo_wgt.index].apply(
+            bm_wgt = signal_ret.loc[lo_wgt.index].apply(
                 lambda row: row.where(row.isna(), 1 / row.notna().sum()).fillna(0),
                 axis=1,
             )
             bm_pf, _, _ = generate_portfolio(ret, bm_wgt, tcost=0.0)
 
-            stat = summary_stats(
-                pd.DataFrame(pf).iloc[:-2],
-                factor_ret=sevenfactor,
-                bm_price=bm_pf,
-            ).loc[STAT_ROWS]
+            stat = _stats(pf, bm_pf, sevenfactor, STAT_ROWS)
 
             for row_name in STAT_ROWS:
                 table.loc[(r, row_name), h] = float(stat.loc[row_name].iloc[0])
@@ -139,7 +123,9 @@ def _test_spec_individual(
 # ============================================================
 def _test_spec_comb(
     ret: pd.DataFrame,
+    signal_ret: pd.DataFrame,
     sevenfactor: pd.DataFrame,
+    config: ModelConfig,
 ) -> pd.DataFrame:
     STAT_ROWS    = ['nsamples', 'ir', 'alpha', 'alpha-t-stat']
     holding_combs = [1, 2, 3, 6, 12, 24, 60]
@@ -147,14 +133,10 @@ def _test_spec_comb(
     table = pd.DataFrame(index=STAT_ROWS, columns=holding_combs, dtype=float)
 
     for h in holding_combs:
-        cfg = DEFAULT_CONFIG.replace(holding_comb=h, tcost=0.0)
-        weights_lo, _, portfolios_lo, _ = generate_results(ret, cfg, 'lo')
+        cfg = config.replace(holding_comb=h, tcost=0.0)
+        weights_lo, _, portfolios_lo, _ = generate_results(ret, cfg, 'lo', signal_ret)
 
-        stat = summary_stats(
-            pd.DataFrame(portfolios_lo['comb']).iloc[:-2],
-            factor_ret=sevenfactor,
-            bm_price=portfolios_lo['bm'],
-        ).loc[STAT_ROWS]
+        stat = _stats(portfolios_lo['comb'], portfolios_lo['bm'], sevenfactor, STAT_ROWS)
 
         table[h] = stat.values.ravel()
 
@@ -166,7 +148,9 @@ def _test_spec_comb(
 # ============================================================
 def _test_method(
     ret: pd.DataFrame,
+    signal_ret: pd.DataFrame,
     sevenfactor: pd.DataFrame,
+    config: ModelConfig,
 ) -> pd.DataFrame:
     STAT_ROWS = ['nsamples', 'ir', 'alpha', 'alpha-t-stat']
     methods   = ['quantile', 'proportion', 'rank']
@@ -178,15 +162,11 @@ def _test_method(
         if method in ('proportion', 'rank') and quant in ('tercile', 'quartile'):
             continue
 
-        cfg = DEFAULT_CONFIG.replace(tcost=0.0, method=method, quantile=quant)
-        weights_lo, _, portfolios_lo, _ = generate_results(ret, cfg, 'lo')
+        cfg = config.replace(tcost=0.0, method=method, quantile=quant)
+        weights_lo, _, portfolios_lo, _ = generate_results(ret, cfg, 'lo', signal_ret)
 
         label = method if method in ('proportion', 'rank') else f'{method}-{quant}'
-        stat  = summary_stats(
-            pd.DataFrame(portfolios_lo['comb']).iloc[:-2],
-            factor_ret=sevenfactor,
-            bm_price=portfolios_lo['bm'],
-        ).loc[STAT_ROWS]
+        stat  = _stats(portfolios_lo['comb'], portfolios_lo['bm'], sevenfactor, STAT_ROWS)
 
         rows.append(pd.DataFrame(stat.values.T, index=[label], columns=STAT_ROWS))
 
@@ -198,27 +178,27 @@ def _test_method(
 # ============================================================
 def _test_universe(
     ret: pd.DataFrame,
+    signal_ret: pd.DataFrame,
     sevenfactor: pd.DataFrame,
+    config: ModelConfig,
     n_samples: int,
     n_assets: int,
     seed: int,
 ) -> pd.DataFrame:
     random.seed(seed)
     STAT_ROWS = ['ir', 'alpha', 'alpha-t-stat']
-    cfg       = DEFAULT_CONFIG.replace(tcost=0.0)
+    # Sampled universes are smaller, so scale the minimum breadth with them
+    min_assets = round(config.min_signal_assets * n_assets / len(ASSETS))
+    cfg       = config.replace(tcost=0.0, min_signal_assets=min_assets)
 
     results: dict[int, pd.DataFrame] = {}
     for i in range(n_samples):
         sampled     = random.sample(ASSETS, n_assets)
-        sampled_ret = ret[sampled]
-        _, _, portfolios_lo, _ = generate_results(sampled_ret, cfg, 'lo')
+        _, _, portfolios_lo, _ = generate_results(
+            ret[sampled], cfg, 'lo', signal_ret[sampled])
 
-        stat = summary_stats(
-            pd.DataFrame(portfolios_lo).iloc[:-2].drop(columns=['bm']),
-            factor_ret=sevenfactor,
-            bm_price=portfolios_lo['bm'],
-        ).loc[STAT_ROWS]
-        results[i] = stat
+        pf_df = pd.DataFrame(portfolios_lo)
+        results[i] = _stats(pf_df.drop(columns=['bm']), pf_df['bm'], sevenfactor, STAT_ROWS)
 
     return pd.concat(results)
 
@@ -228,10 +208,12 @@ def _test_universe(
 # ============================================================
 def _test_subsample(
     ret: pd.DataFrame,
+    signal_ret: pd.DataFrame,
     sevenfactor: pd.DataFrame,
+    config: ModelConfig,
 ) -> pd.DataFrame:
-    cfg        = DEFAULT_CONFIG.replace(tcost=0.0)
-    _, _, portfolios_lo, _ = generate_results(ret, cfg, 'lo')
+    cfg        = config.replace(tcost=0.0)
+    _, _, portfolios_lo, _ = generate_results(ret, cfg, 'lo', signal_ret)
 
     STAT_ROWS   = ['ir', 'alpha', 'alpha-t-stat']
     start_years = [1970, 1980, 1990, 2000, 2010, 2020]
@@ -242,12 +224,10 @@ def _test_subsample(
 
     for yr in start_years:
         sub = pf_df.loc[f'{yr - 1}-12-01': f'{yr + interval - 1}-12-31']
-        stat = summary_stats(
-            sub.iloc[:-2].drop(columns=['bm']),
-            factor_ret=sevenfactor,
-            bm_price=sub['bm'],
-        ).loc[STAT_ROWS]
-        results[str(yr)] = stat
+        if len(sub.index.intersection(sevenfactor.index)) < MIN_MONTHS:
+            print(f"  Skipping {yr}s: under {MIN_MONTHS} months of portfolio and factor data")
+            continue
+        results[str(yr)] = _stats(sub.drop(columns=['bm']), sub['bm'], sevenfactor, STAT_ROWS)
 
     return pd.concat(results)
 
@@ -257,24 +237,22 @@ def _test_subsample(
 # ============================================================
 def _test_tcost(
     ret: pd.DataFrame,
+    signal_ret: pd.DataFrame,
     sevenfactor: pd.DataFrame,
+    config: ModelConfig,
 ) -> pd.DataFrame:
     STAT_ROWS = ['ir', 'alpha', 'alpha-t-stat']
     tcosts    = [0.000, 0.001, 0.002, 0.003, 0.004, 0.005]
     results   = []
 
     for tc in tcosts:
-        cfg = DEFAULT_CONFIG.replace(tcost=tc)
-        weights_lo, turnovers_lo, _, portfolios_cost_lo = generate_results(ret, cfg, 'lo')
+        cfg = config.replace(tcost=tc)
+        weights_lo, turnovers_lo, _, portfolios_cost_lo = generate_results(ret, cfg, 'lo', signal_ret)
 
         pf_cost = pd.DataFrame(portfolios_cost_lo)
         turns   = pd.DataFrame(turnovers_lo)
 
-        stat = summary_stats(
-            pf_cost.iloc[:-2].drop(columns=['bm']),
-            factor_ret=sevenfactor,
-            bm_price=pf_cost['bm'],
-        ).loc[STAT_ROWS]
+        stat = _stats(pf_cost.drop(columns=['bm']), pf_cost['bm'], sevenfactor, STAT_ROWS)
         stat.loc['avg_turnover'] = turns.iloc[:-2].drop(columns=['bm']).mean()
         stat.loc['nsamples']     = (
             summary_stats(pf_cost.iloc[:-2].drop(columns=['bm'])).loc['nsamples']
@@ -291,34 +269,35 @@ def _test_tcost(
 # ============================================================
 # Main
 # ============================================================
-def main() -> None:
-    args = parse_args()
-
-    print("Loading data …")
-    data        = load_all(proxy=args.proxy, source=args.source,
-                           av_api_key=getattr(args, 'av_api_key', None),
-                           eodhd_api_key=getattr(args, 'eodhd_api_key', None))
+def run(
+    data: dict,
+    config: ModelConfig = DEFAULT_CONFIG,
+    n_samples: int = 20,
+    n_assets: int = 10,
+    seed: int = 42,
+) -> None:
     ret         = data['ret']
+    signal_ret  = data['signal_ret']
     sevenfactor = data['sevenfactor']
 
     print("4.1 Model specification tests …")
-    spec_individual = _test_spec_individual(ret, sevenfactor)
-    spec_comb       = _test_spec_comb(ret, sevenfactor)
-    test_method_df  = _test_method(ret, sevenfactor)
+    spec_individual = _test_spec_individual(ret, signal_ret, sevenfactor, config)
+    spec_comb       = _test_spec_comb(ret, signal_ret, sevenfactor, config)
+    test_method_df  = _test_method(ret, signal_ret, sevenfactor, config)
 
     print("4.2 Asset universe tests …")
     universe_df = _test_universe(
-        ret, sevenfactor,
-        n_samples=args.n_universe_samples,
-        n_assets=args.n_sampled_assets,
-        seed=args.seed,
+        ret, signal_ret, sevenfactor, config,
+        n_samples=n_samples,
+        n_assets=n_assets,
+        seed=seed,
     )
 
     print("4.3 Subsample tests …")
-    subsample_df = _test_subsample(ret, sevenfactor)
+    subsample_df = _test_subsample(ret, signal_ret, sevenfactor, config)
 
     print("4.4 Transaction cost tests …")
-    tcost_df = _test_tcost(ret, sevenfactor)
+    tcost_df = _test_tcost(ret, signal_ret, sevenfactor, config)
 
     # ------------------------------------------------------------------
     # Excel export
@@ -336,9 +315,3 @@ def main() -> None:
         universe_df.to_excel(writer,    sheet_name='universe')
         subsample_df.to_excel(writer,   sheet_name='subsample')
         tcost_df.to_excel(writer,       sheet_name='tcost')
-
-    print("Done.")
-
-
-if __name__ == '__main__':
-    main()
