@@ -83,8 +83,9 @@ def _test_spec_individual(
         )
 
         for r, h in product(ranks, holds):
-            # Generate signal with one parameter varied, others at default
-            kw = {f'{sig_name}p': r, 'min_assets': cfg.min_signal_assets}
+            # Vary one lookback; skip periods stay at their config values
+            kw = {f'{sig_name}p': r, 'momk': cfg.momk, 'revk': cfg.revk,
+                  'min_assets': cfg.min_signal_assets}
             sig = generate_signal(signal_ret, **kw)[idx]
 
             if stype == 'cs':

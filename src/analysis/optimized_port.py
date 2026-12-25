@@ -1,10 +1,15 @@
 """
 optimized_port.py — Section 6: Optimised Portfolio (MVO)
 
-Uses combined signal weights as expected returns and a shrinkage covariance
-matrix to run a constrained mean-variance optimisation against a single
-benchmark: the equal-weight portfolio of the assets it can hold that month.
-Both portfolios are measured after transaction costs.
+Runs a constrained mean-variance optimisation against a single benchmark: the
+equal-weight portfolio of the assets it can hold that month. Both portfolios are
+measured after transaction costs.
+
+Expected return = benchmark-implied return + IC * volatility * signal score
+  - the implied return is what makes the benchmark optimal without a signal
+  - the score averages the signals' standardised ranks
+  - the IC is one assumed value for all assets and months (ModelConfig.ic)
+Risk = 24-month volatilities and 60-month correlations shrunk toward their average
 
 An asset can be held once it has the 60 months of returns the risk model needs.
 
@@ -33,8 +38,9 @@ from src.config import (
     ASSET_GROUPS, ASSET_LIMITS, DEFAULT_CONFIG, GROUP_LIMITS, ModelConfig, RESULTS_DIR,
 )
 from src.performance import summary_stats, rebase
-from src.portfolio import generate_portfolio, generate_results
-from src.optimizer import risk_model, generate_opt_weight
+from src.portfolio import generate_portfolio, generate_signals
+from src.optimizer import expected_returns, generate_opt_weight, risk_model
+from src.signals import generate_score
 
 
 # ============================================================
@@ -77,14 +83,12 @@ def run(
     data: dict,
     config: ModelConfig = DEFAULT_CONFIG,
     h_period: int = 1,
-    shrinkage: float = 0.5,
     to_cons: float = 10.0,
     start: str | None = None,
     chart: bool = True,
 ) -> None:
     """
     h_period  : weight-smoothing holding period (months)
-    shrinkage : correlation shrinkage factor (0 = none, 1 = full)
     to_cons   : max one-way monthly turnover (%)
     start     : first year of the charts and statistics (default: first optimised month)
     """
@@ -94,28 +98,30 @@ def run(
     asset_limits = asset_limits.loc[ret.columns]
 
     # ------------------------------------------------------------------
-    # 1. Signal-based expected returns
-    # ------------------------------------------------------------------
-    print("Generating signal weights …")
-    weights_lo, _, _, _ = generate_results(ret, config, 'lo', signal_ret)
-    exp_ret = weights_lo['comb']
-
-    # ------------------------------------------------------------------
-    # 2. Risk model and benchmark
+    # 1. Risk model and benchmark
     # ------------------------------------------------------------------
     print("Estimating risk model …")
-    vols, corrs, covs = risk_model(signal_ret, shrinkage=shrinkage, min_assets=config.min_signal_assets)
+    vols, corrs, covs = risk_model(signal_ret, min_assets=config.min_signal_assets)
 
-    held   = vols.notna().astype(float)
-    months = exp_ret.index[exp_ret.index >= vols.index[0]]
+    held   = vols.notna()
+    months = signal_ret.index[signal_ret.index >= vols.index[0]]
     bm_wgt = held.div(held.sum(axis=1), axis=0).reindex(months, method='ffill')
+
+    # ------------------------------------------------------------------
+    # 2. Expected returns
+    # ------------------------------------------------------------------
+    print("Estimating expected returns …")
+    signals = generate_signals(signal_ret, config)
+    score   = generate_score([signals[s] for s in config.comb_signals], held)
+    exp_ret = expected_returns(score, vols, covs, bm_wgt, config.ic, config.gamma)
+    exp_ret = exp_ret.reindex(months, method='ffill')
 
     # ------------------------------------------------------------------
     # 3. Optimisation
     # ------------------------------------------------------------------
     print(f"Optimising from {months[0]:%Y-%m} …")
     opt_wgt = generate_opt_weight(
-        exp_ret, vols, corrs, covs,
+        exp_ret, vols, corrs, covs, config.gamma,
         h_period=h_period,
         bm=bm_wgt,
         min_cons=asset_limits['min'],

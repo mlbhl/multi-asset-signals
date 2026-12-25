@@ -1,5 +1,5 @@
 """
-optimizer.py — Risk model and mean-variance portfolio optimisation.
+optimizer.py — Risk model, expected returns and mean-variance portfolio optimisation.
 """
 from __future__ import annotations
 
@@ -13,18 +13,43 @@ import cvxpy as cp
 # ---------------------------------------------------------------------------
 # Risk model
 # ---------------------------------------------------------------------------
+def _shrink_corr(ret: np.ndarray) -> np.ndarray:
+    """
+    Correlation matrix shrunk toward the average correlation (Ledoit & Wolf 2004,
+    "Honey, I Shrunk the Sample Covariance Matrix"). The shrinkage intensity is
+    estimated from the same returns.
+
+    ret : returns without missing values (month x asset)
+    """
+    x    = (ret - ret.mean(axis=0)) / ret.std(axis=0)
+    t, n = x.shape
+    corr = x.T @ x / t
+
+    avg    = (corr.sum() - n) / (n * (n - 1))
+    target = np.full((n, n), avg)
+    np.fill_diagonal(target, 1)
+
+    # Sampling variance of the correlations, and its covariance with the target
+    var = (x ** 2).T @ (x ** 2) / t - corr ** 2
+    cov = (x ** 3).T @ x / t - corr
+    np.fill_diagonal(cov, 0)
+    error = var.sum() - (np.trace(var) + avg * cov.sum())
+
+    intensity = np.clip(error / ((corr - target) ** 2).sum() / t, 0, 1)
+    return (1 - intensity) * corr + intensity * target
+
+
 def risk_model(
     ret: pd.DataFrame,
-    shrinkage: float = 0.5,
     min_assets: int = 0,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
-    Estimate monthly volatilities, (shrunk) correlations, and covariances.
+    Estimate volatilities (24 months), shrunk correlations (60 months), and
+    covariances each month.
 
     Parameters
     ----------
     ret       : monthly return DataFrame
-    shrinkage : correlation shrinkage factor toward identity matrix (0 = no shrinkage)
     min_assets: keep only months where at least this many assets have 60 months
                 of returns (0 = all assets); the other assets are NaN that month
 
@@ -38,19 +63,53 @@ def risk_model(
     dates  = usable.index[usable.sum(axis=1) >= (min_assets or ret.shape[1])]
 
     vols = (ret.rolling(24).std() * np.sqrt(12)).where(usable).loc[dates]
-    corr = ret.rolling(60).corr()
 
     corr_shrunk, cov_shrunk = {}, {}
     for t in dates:
-        c  = corr.loc[t]
-        cs = (1 - shrinkage) * c + shrinkage * np.eye(len(c))
-        corr_shrunk[t] = cs
-        cov_shrunk[t]  = cs * np.outer(vols.loc[t], vols.loc[t])
+        assets = ret.columns[usable.loc[t]]
+        corr   = _shrink_corr(ret.loc[:t, assets].iloc[-60:].to_numpy())
+        corr_shrunk[t] = pd.DataFrame(corr, assets, assets).reindex(ret.columns, columns=ret.columns)
+        cov_shrunk[t]  = corr_shrunk[t] * np.outer(vols.loc[t], vols.loc[t])
 
     corr_shrunk = pd.concat(corr_shrunk)
     cov_shrunk  = pd.concat(cov_shrunk)
 
     return vols, corr_shrunk, cov_shrunk
+
+
+# ---------------------------------------------------------------------------
+# Expected returns
+# ---------------------------------------------------------------------------
+def expected_returns(
+    score: pd.DataFrame,
+    vols: pd.DataFrame,
+    covs: pd.DataFrame,
+    bm: pd.DataFrame,
+    ic: float,
+    gamma: float,
+) -> pd.DataFrame:
+    """
+    Annual expected excess returns: benchmark-implied return + signal alpha.
+
+    The implied return, 2 * gamma * cov @ bm, is the one that makes the benchmark
+    optimal when there is no signal (Black & Litterman 1992). The alpha is
+    IC * volatility * score (Grinold 1994), so it scales a unitless score to a
+    return each asset can plausibly earn.
+
+    Parameters
+    ----------
+    score : combined signal score, mean 0 and stdev 1 across assets
+    vols  : annualised volatilities from risk_model()
+    covs  : annualised covariances from risk_model()
+    bm    : benchmark weights by date
+    ic    : information coefficient of the score for the next month's return
+    gamma : risk aversion used in the optimisation
+    """
+    implied = pd.DataFrame(
+        {t: 2 * gamma * covs.loc[t].mul(bm.loc[t], axis=1).sum(axis=1) for t in vols.index}
+    ).T
+    alpha = ic * np.sqrt(12) * vols * score.loc[vols.index]   # monthly IC -> annual
+    return implied + alpha
 
 
 # ---------------------------------------------------------------------------
@@ -67,6 +126,7 @@ def _bm_weights(exp_ret: pd.Series, bm: Optional[np.ndarray]) -> np.ndarray:
 def _mvo(
     exp_ret: pd.Series,
     cov: np.ndarray,
+    gamma: float,
     prev: Optional[np.ndarray] = None,
     bm: Optional[np.ndarray] = None,
     min_cons: Optional[np.ndarray] = None,
@@ -76,15 +136,15 @@ def _mvo(
     vol_cons: Optional[float] = None,
     to_cons: Optional[float] = None,
     te_cons: Optional[float] = None,
-    gamma: float = 0.5,
 ) -> Optional[np.ndarray]:
     """
     Mean-variance optimisation (long-only, fully invested).
 
     Parameters
     ----------
-    exp_ret      : expected excess returns (annual %)
+    exp_ret      : expected excess returns (annual, 0.05 = 5%)
     cov          : covariance matrix (annualised)
+    gamma        : risk-aversion coefficient
     prev         : previous portfolio weights (for turnover constraint)
     bm           : benchmark weights (for active-share / TE constraints)
     min_cons     : per-asset lower bounds (array)
@@ -94,7 +154,6 @@ def _mvo(
     vol_cons     : maximum annualised volatility (%, e.g. 10 → 10%)
     to_cons      : maximum one-way monthly turnover (%, e.g. 10 → 10%)
     te_cons      : maximum tracking error (%, e.g. 5 → 5%)
-    gamma        : risk-aversion coefficient
 
     Returns
     -------
@@ -118,19 +177,20 @@ def _mvo(
         cons.append(cp.sum(cp.abs(x - bm)) <= 2 * ar_cons)
 
     if vol_cons is not None:
-        risk_target = (vol_cons / (np.sqrt(12) * 100)) ** 2
+        risk_target = (vol_cons / 100) ** 2   # cov is annualised
         cons.append(risk <= risk_target)
 
     if to_cons is not None and prev is not None:
         cons.append(cp.sum(cp.abs(x - prev)) / 2 <= to_cons / 100)
 
     if te_cons is not None and bm is not None:
-        te_target = (te_cons / (np.sqrt(12) * 100)) ** 2
+        te_target = (te_cons / 100) ** 2   # cov is annualised
         cons.append(cp.quad_form(x - bm, cov) <= te_target)
 
     prob = cp.Problem(cp.Maximize(pret - gamma * risk), cons)
 
-    for solver in ['SCS', 'OSQP', 'ECOS']:
+    # CLARABEL first: SCS alone can miss the optimal weights by up to 0.5%p
+    for solver in ['CLARABEL', 'SCS', 'OSQP', 'ECOS']:
         try:
             prob.solve(solver=solver)
             if x.value is not None:
@@ -149,6 +209,7 @@ def generate_opt_weight(
     vols: pd.DataFrame,
     corrs: pd.DataFrame,
     covs: pd.DataFrame,
+    gamma: float,
     h_period: int = 1,
     bm: Optional[pd.DataFrame] = None,
     min_cons: Optional[pd.Series] = None,
@@ -168,10 +229,11 @@ def generate_opt_weight(
 
     Parameters
     ----------
-    exp_rets  : expected return signals (from combined strategy weights)
+    exp_rets  : expected returns from expected_returns()
     vols      : annualised volatility estimates from risk_model()
     corrs     : shrunk correlation estimates from risk_model()
     covs      : shrunk covariance estimates from risk_model()
+    gamma     : risk aversion, as used in expected_returns()
     h_period  : weight-smoothing holding period (months)
     bm        : benchmark weights by date
     min_cons, max_cons : weight limits by asset
@@ -210,7 +272,7 @@ def generate_opt_weight(
             cov    = covs_.loc[t].dropna(how='all').dropna(how='all', axis=1)
             assets = cov.index
             solved = _mvo(
-                exp_rets.loc[t, assets], cov.values,
+                exp_rets.loc[t, assets], cov.values, gamma,
                 prev=None if prev_wgt is None else prev_wgt[assets].values,
                 bm=None if bm is None else bm.loc[t, assets].values,
                 min_cons=None if min_cons is None else min_cons[assets].values,

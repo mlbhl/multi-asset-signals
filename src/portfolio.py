@@ -59,6 +59,23 @@ def generate_portfolio(
 
 
 # ---------------------------------------------------------------------------
+# Signals
+# ---------------------------------------------------------------------------
+def generate_signals(ret: pd.DataFrame, config: ModelConfig) -> dict[str, pd.DataFrame]:
+    """The five signals by name, with the lookbacks set in config."""
+    signals = generate_signal(
+        ret,
+        momp=config.momp,   momk=config.momk,
+        revp=config.revp,   revk=config.revk,
+        seasp=config.seasp,
+        ftrdp=config.ftrdp,
+        strdp=config.strdp,
+        min_assets=config.min_signal_assets,
+    )
+    return dict(zip(('mom', 'rev', 'seas', 'ftrd', 'strd'), signals))
+
+
+# ---------------------------------------------------------------------------
 # Main results generator
 # ---------------------------------------------------------------------------
 def generate_results(
@@ -93,18 +110,9 @@ def generate_results(
         signal_ret = ret
 
     # --- 1. Signals ---
-    mom, rev, seas, ftrd, strd = generate_signal(
-        signal_ret,
-        momp=config.momp,   momk=config.momk,
-        revp=config.revp,   revk=config.revk,
-        seasp=config.seasp,
-        ftrdp=config.ftrdp,
-        strdp=config.strdp,
-        min_assets=config.min_signal_assets,
-    )
+    _signals = generate_signals(signal_ret, config)
 
     # --- 2. Individual weights ---
-    _signals  = {'mom': mom, 'rev': rev, 'seas': seas, 'ftrd': ftrd, 'strd': strd}
     _types    = {'mom': 'cs', 'rev': 'cs', 'seas': 'cs', 'ftrd': 'ts', 'strd': 'ts'}
     _holdings = {
         'mom':  config.holding_mom,

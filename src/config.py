@@ -87,6 +87,10 @@ class ModelConfig:
     # --- Transaction costs (one-way) ---
     tcost: float = 0.001
 
+    # --- Optimiser ---
+    ic:    float = 0.05  # Assumed monthly IC of the combined signal score (Grinold 1994)
+    gamma: float = 5.0   # Risk aversion; also sets the benchmark's implied return
+
     def replace(self, **kwargs) -> 'ModelConfig':
         """Return a new ModelConfig with selected fields overridden."""
         return dc_replace(self, **kwargs)

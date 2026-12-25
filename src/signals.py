@@ -271,6 +271,33 @@ def fill_missing_weight(
 
 
 # ---------------------------------------------------------------------------
+# Signal combination
+# ---------------------------------------------------------------------------
+def generate_score(
+    signals: list[pd.DataFrame],
+    universe: pd.DataFrame,
+) -> pd.DataFrame:
+    """
+    Combine signals into one score per asset: the equal-weight average of their
+    standardised ranks, standardised again (mean 0, stdev 1 across assets).
+
+    Parameters
+    ----------
+    signals  : signals to combine (raw values)
+    universe : True for the assets to rate in each month; the others are NaN
+
+    An asset without a signal counts as neutral for that signal.
+    """
+    def _standardise(x: pd.DataFrame) -> pd.DataFrame:
+        return x.sub(x.mean(axis=1), axis=0).div(x.std(axis=1).replace(0, np.nan), axis=0)
+
+    ranks = [_standardise(sig.reindex(universe.index).where(universe).rank(axis=1)).fillna(0)
+             for sig in signals]
+    score = _standardise((sum(ranks) / len(ranks)).where(universe))
+    return score.fillna(0).where(universe)
+
+
+# ---------------------------------------------------------------------------
 # Weight combination
 # ---------------------------------------------------------------------------
 def generate_average_weight(

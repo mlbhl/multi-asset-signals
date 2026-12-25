@@ -41,7 +41,7 @@ ANALYSES = {
         data, cfg, n_samples=a.n_universe_samples, n_assets=a.n_sampled_assets, seed=a.seed),
     'driving':    lambda data, cfg, a: driving_forces.run(data, cfg),
     'optimized':  lambda data, cfg, a: optimized_port.run(
-        data, cfg, h_period=a.h_period, shrinkage=a.shrinkage, to_cons=a.to_cons,
+        data, cfg, h_period=a.h_period, to_cons=a.to_cons,
         start=a.start_date or ('2016' if a.source == 'excel' else None),
         chart=not a.no_chart),
     'charts':     lambda data, cfg, a: charts.run(
@@ -81,8 +81,6 @@ def parse_args() -> argparse.Namespace:
     g = p.add_argument_group('optimized')
     g.add_argument('--h-period', type=int, default=1,
                    help='Weight-smoothing holding period in months (default: 1)')
-    g.add_argument('--shrinkage', type=float, default=0.5,
-                   help='Correlation shrinkage factor, 0=none, 1=full (default: 0.5)')
     g.add_argument('--to-cons', type=float, default=10.0,
                    help='Max one-way monthly turnover in %% (default: 10)')
     g.add_argument('--start-date', default=None,
