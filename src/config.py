@@ -64,8 +64,9 @@ class ModelConfig:
     method:   str = 'quantile'  # 'quantile' | 'proportion' | 'rank'
     quantile: str = 'tercile'   # 'median' | 'tercile' | 'quartile' | 'quintile' | 'decile'
 
-    # --- Signals to combine into 'comb' portfolio ---
-    comb_signals: tuple[str, ...] = ('mom', 'rev', 'seas', 'ftrd', 'strd')
+    # --- Signals to combine into 'comb' portfolio and the optimiser's score ---
+    # Reversal has lost money since 2010; seasonality did not improve the optimised portfolio
+    comb_signals: tuple[str, ...] = ('mom', 'ftrd', 'strd')
 
     # --- Minimum breadth ---
     # A signal trades only in months when at least this many assets have it

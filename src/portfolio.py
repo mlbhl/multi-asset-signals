@@ -86,7 +86,7 @@ def generate_results(
 ) -> tuple:
     """
     Generate signals, weights, and portfolios for all five strategies plus
-    their combination and an equal-weight benchmark.
+    the combination of config.comb_signals and an equal-weight benchmark.
 
     Parameters
     ----------

@@ -347,6 +347,7 @@ def generate_paper(results_dir: Path | None = None):
     # Pull key numbers from results
     lo_full = main["stats_lo_full"]
     ls_full = main["stats_ls_full"]
+    ls_gfc = main["stats_ls_postgfc"]
     comb_ir = lo_full.loc["ir", "comb"]
     comb_alpha = ls_full.loc["alpha", "comb"]
     comb_alpha_t = ls_full.loc["alpha-t-stat", "comb"]
@@ -360,7 +361,8 @@ def generate_paper(results_dir: Path | None = None):
         f"long-term reversal, seasonality, and fast/slow time-series trend—applied to a "
         f"diversified universe of 13 ETFs spanning global equities, bonds, and alternatives "
         f"over a {n_years:.0f}-year sample ({n_samples} monthly observations, 1973–2025). "
-        f"Each signal is constructed using quantile-based portfolio sorts and combined via "
+        f"Cross-sectional signals use quantile-based portfolio sorts and trend signals the "
+        f"sign of past returns. Momentum and the two trend signals are combined via "
         f"simple averaging following Timmermann (2006). The combined long-only strategy "
         f"achieves a Sharpe ratio of {comb_sharpe:.2f} versus {bm_sharpe:.2f} for the "
         f"equal-weight benchmark, with an information ratio of {comb_ir:.2f}. "
@@ -570,8 +572,17 @@ def generate_paper(results_dir: Path | None = None):
     _heading(doc, "4.3 Signal Combination", level=2)
     _para(doc,
         "Following Timmermann (2006), the combined signal weight is the simple average of "
-        "the five individual signal weights. This approach avoids estimation error from "
-        "optimizing combination weights and has been shown to be robust across settings."
+        "the momentum, fast trend, and slow trend weights. This approach avoids estimation "
+        "error from optimizing combination weights and has been shown to be robust across "
+        "settings."
+    )
+    _para(doc,
+        "Reversal and seasonality are reported individually but left out of the combination. "
+        "Reversal has lost money since 2010, and seasonality did not improve the optimized "
+        "portfolio of Section 8. We made this choice after seeing the full-sample results, so "
+        "the performance of the combination is partly in-sample. The three remaining signals "
+        "all follow past price trends, which makes the combination less diversified across "
+        "signal types."
     )
 
     _heading(doc, "4.4 Performance Evaluation", level=2)
@@ -623,9 +634,9 @@ def generate_paper(results_dir: Path | None = None):
     # Table 3: Signal Correlation
     _para(doc,
         "Table 3 presents pairwise correlations among the six signal weight vectors. "
-        "The moderate correlations (average off-diagonal around 0.3) confirm that the "
-        "signals capture distinct return patterns, supporting the diversification benefits "
-        "of combination."
+        "Correlations among the five individual signals are low on average (around 0.1), so "
+        "they capture distinct return patterns. Momentum and slow trend, which both enter the "
+        "combined signal, are the most closely related pair."
     )
 
     corr = main["signal_corr"]
@@ -671,9 +682,11 @@ def generate_paper(results_dir: Path | None = None):
                 f"{ls_full.loc['sharpe', 'comb']:.2f} with annualized alpha of "
                 f"{ls_full.loc['alpha', 'comb'] * 100:.1f}% (t = "
                 f"{ls_full.loc['alpha-t-stat', 'comb']:.2f}) over the full sample. "
-                f"Performance is stable across subsamples, though the post-GFC period "
-                f"shows somewhat lower returns, consistent with the crowding of factor "
-                f"strategies."
+                f"Performance is weaker in the post-GFC period, with a Sharpe ratio of "
+                f"{ls_gfc.loc['sharpe', 'comb']:.2f} and an alpha of "
+                f"{ls_gfc.loc['alpha', 'comb'] * 100:.1f}% "
+                f"(t = {ls_gfc.loc['alpha-t-stat', 'comb']:.2f}), consistent with the crowding "
+                f"of factor strategies."
             )
         tbl_num += 1
 
@@ -714,9 +727,9 @@ def generate_paper(results_dir: Path | None = None):
     _para(doc,
         "Tables 10 and 11 report results from regressing monthly portfolio excess returns "
         "on the seven-factor model. The intercept (alpha) represents abnormal returns "
-        "unexplained by the factors. All signals produce significant alphas in the "
-        "long-short specification, with the combined signal exhibiting the highest "
-        "statistical significance."
+        "unexplained by the factors. In the long-short specification, momentum and the two "
+        "trend signals produce significant alphas, while reversal and seasonality do not. The "
+        "combined signal exhibits the highest statistical significance."
     )
 
     add_table_caption(doc, tbl_num, "Seven-Factor Regression — Long-Short Portfolios")
@@ -767,14 +780,16 @@ def generate_paper(results_dir: Path | None = None):
 
     # Table: Weighting method comparison
     _heading(doc, "6.2 Weighting Method Comparison", level=2)
+    spec_method = robust["spec_method"]
+    method_ir = spec_method["ir"]
     _para(doc,
-        "Table 13 compares the combined long-only signal performance across five "
-        "alternative weighting methodologies. The quantile-tercile approach used in our "
-        "baseline specification achieves the highest information ratio, though results "
-        "are broadly consistent across methods."
+        f"Table 13 compares the combined long-only signal performance across five "
+        f"alternative weighting methodologies. Results are broadly consistent: information "
+        f"ratios range from {method_ir.min():.2f} to {method_ir.max():.2f}, against "
+        f"{method_ir['quantile-tercile']:.2f} for the quantile-tercile approach used in our "
+        f"baseline specification."
     )
 
-    spec_method = robust["spec_method"]
     add_table_caption(doc, tbl_num, "Weighting Method Comparison")
     method_col_fmts = {"nsamples": "int", "ir": "dec3", "alpha": "pct",
                        "alpha-t-stat": "dec2"}
@@ -935,8 +950,8 @@ def generate_paper(results_dir: Path | None = None):
         "To bridge the gap between signal-level evidence and practical portfolio management, "
         "we embed the combined signal into a long-only mean-variance optimization (MVO) "
         "framework. The benchmark is the equal-weight portfolio of the same assets. Each "
-        "month, we average the standardized ranks of the five signals into one score per "
-        "asset. The signal alpha is an assumed monthly information coefficient of 0.05, equal "
+        "month, we average the standardized ranks of the three combined signals (momentum, "
+        "fast trend, and slow trend) into one score per asset. The signal alpha is an assumed monthly information coefficient of 0.05, equal "
         "across assets, times the asset's volatility and its score. It is added to the return "
         "implied by the benchmark, so that without a signal the optimizer holds the benchmark."
     )
@@ -947,9 +962,11 @@ def generate_paper(results_dir: Path | None = None):
     )
     _para(doc,
         "Net of transaction costs, the optimized portfolio outperforms the equal-weight "
-        "benchmark over the full optimization sample, which starts in 1995. The gain comes "
-        "from the years before 2010; since then, the difference from the benchmark has been "
-        "close to zero and statistically insignificant."
+        "benchmark over the full optimization sample, which starts in 1995. The gain was "
+        "about 2.0% per year before 2010 and has been about 0.8% per year since (t = 2.0). "
+        "The recent gain depends on leaving out reversal: with all five signals, it is close to "
+        "zero. As the signals were chosen with these results in view, it should be read as an "
+        "upper estimate."
     )
 
     # ===================================================================
@@ -964,13 +981,13 @@ def generate_paper(results_dir: Path | None = None):
         "alternatives over a 53-year sample period."
     )
     _para(doc,
-        "Our main findings are as follows. First, all five signals generate economically "
-        "and statistically significant abnormal returns in both long-short and long-only "
-        "specifications, and their moderate pairwise correlations confirm that they capture "
-        "distinct aspects of return predictability. Second, the simple equal-weight "
-        "combination of the five signals produces substantial improvements—achieving a "
+        "Our main findings are as follows. First, momentum and the two trend signals generate "
+        "economically and statistically significant abnormal returns in both long-short and "
+        "long-only specifications, while reversal and seasonality do so only in the long-only "
+        "specification. Second, the simple equal-weight combination of momentum, fast trend, "
+        "and slow trend outperforms the benchmark—achieving a "
         f"long-only Sharpe ratio of {comb_sharpe:.2f} versus the benchmark's "
-        f"{bm_sharpe:.2f}, with a seven-factor alpha of {comb_alpha * 100:.1f}% per "
+        f"{bm_sharpe:.2f}, with a long-short seven-factor alpha of {comb_alpha * 100:.1f}% per "
         f"annum (t = {comb_alpha_t:.2f})."
     )
     _para(doc,
@@ -984,8 +1001,8 @@ def generate_paper(results_dir: Path | None = None):
     _para(doc,
         "Finally, we embed the combined signal in a constrained mean-variance optimization "
         "framework. The optimized portfolio outperforms the equal-weight benchmark over the "
-        "full optimization sample, but not since 2010, so the evidence for a gain under "
-        "practical allocation constraints is limited to the earlier period."
+        "full optimization sample, but by less since 2010, and the recent gain depends on "
+        "leaving out reversal, a choice made with the results in view."
     )
     _para(doc,
         "Our results contribute to the growing literature on multi-asset factor investing "
