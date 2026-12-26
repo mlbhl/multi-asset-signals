@@ -21,6 +21,7 @@ ASSET_GROUPS = {
     'Alternatives':  ['GSG', 'GLD', 'IYR'],
 }
 ASSETS = [asset for members in ASSET_GROUPS.values() for asset in members]
+SP500_INDEX = '^GSPC'   # yfinance only: market index behind the betas in ridge.py
 
 ASSET_TITLES = {
     'VOO':  'S&P 500',

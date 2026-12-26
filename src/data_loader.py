@@ -29,7 +29,7 @@ from pandas.tseries.holiday import (
 )
 from pandas.tseries.offsets import CustomBusinessDay, MonthEnd
 
-from .config import DATA_DIR, ASSETS
+from .config import DATA_DIR, ASSETS, SP500_INDEX
 
 
 # ---------------------------------------------------------------------------
@@ -170,14 +170,15 @@ def load_asset_data_yfinance(
     -------
     df       : monthly asset prices (BM frequency)
     macro_df : monthly macro predictors (tbl, lty, aaa, baa, dp)
-    raw      : daily DataFrame with all asset prices
+    raw      : daily DataFrame with all asset prices and the S&P 500 index
     """
     if assets is None:
         assets = ASSETS
 
     # --- Asset prices from yfinance ---
-    # Include VCLT (needed by build_seven_factor) even if not in assets
-    extra_tickers = [t for t in ['VCLT'] if t not in assets]
+    # Include VCLT (needed by build_seven_factor) and the S&P 500 index (needed by
+    # ridge.py) even if not in assets
+    extra_tickers = [t for t in ['VCLT', SP500_INDEX] if t not in assets]
     download_tickers = assets + extra_tickers
 
     raw = yf.download(
@@ -192,7 +193,8 @@ def load_asset_data_yfinance(
     # ensure column order matches the requested tickers list
     if isinstance(raw.columns, pd.MultiIndex):
         raw = raw.droplevel(0, axis=1)
-    raw = raw.reindex(columns=download_tickers).dropna(how='all')
+    # The index has a longer history than the assets, so it does not count here
+    raw = raw.reindex(columns=download_tickers).dropna(how='all', subset=assets)
     raw.index = pd.to_datetime(raw.index)
     raw.index.name = 'Date'
 
@@ -532,7 +534,7 @@ def build_signal_prices(
     df: pd.DataFrame,
     raw: pd.DataFrame,
     lag: int,
-) -> tuple[pd.DataFrame, pd.Timestamp, bool]:
+) -> tuple[pd.DataFrame, pd.Series, bool]:
     """
     Prices behind each month's signals: the close `lag` trading days before
     month-end, so that the trade can be made at the month-end close. While that
@@ -541,7 +543,7 @@ def build_signal_prices(
     Returns
     -------
     prices      : monthly prices, labelled with the same month-ends as df
-    signal_date : date of the prices in the latest row
+    signal_days : date of the prices in each row
     provisional : True while the latest row can still change
     """
     if lag < 0:
@@ -549,18 +551,19 @@ def build_signal_prices(
 
     daily     = raw[df.columns].dropna(how='all')
     days_left = _trading_days_left(daily.index[-1])
+    month_end = daily.index.searchsorted(df.index, side='right') - 1
     if lag == 0:
-        return df, daily.index[-1], days_left > 0
+        return df, pd.Series(daily.index[month_end.clip(0)], df.index), days_left > 0
     if daily.index.to_series().diff().median() > pd.Timedelta(days=5):
         raise ValueError('lag needs daily prices, but this data source is monthly')
 
-    month_end      = daily.index.searchsorted(df.index, side='right') - 1
     month_end[-1] += days_left
-    signal_day     = np.minimum(month_end - lag, len(daily) - 1)
+    signal_day = np.minimum(month_end - lag, len(daily) - 1)
 
     prices = daily.ffill().iloc[signal_day.clip(0)].set_axis(df.index)
     prices[signal_day < 0] = np.nan
-    return prices, daily.index[signal_day[-1]], days_left > lag
+    signal_days = pd.Series(daily.index[signal_day.clip(0)], df.index)
+    return prices, signal_days, days_left > lag
 
 
 def build_market_states(
@@ -705,7 +708,8 @@ def load_all(
         df, macro_df, raw,
         ret, price              : month-end to month-end, earned by the portfolios
         signal_ret              : returns behind the signals and risk estimates
-        signal_date, provisional: see build_signal_prices()
+        signal_days             : date of the prices behind each month's signals
+        signal_date, provisional: the latest of these dates, and whether it can still change
         mkt, vol,
         macrofactor, sevenfactor
     """
@@ -731,7 +735,7 @@ def load_all(
         df, macro_df, raw = load_asset_data(filepath=data_file, assets=assets)
 
     ret, price                      = build_returns(df, riskfree)
-    signal_df, signal_date, provisional = build_signal_prices(df, raw, lag)
+    signal_df, signal_days, provisional = build_signal_prices(df, raw, lag)
     signal_ret, _                   = build_returns(signal_df, riskfree)
     mkt, vol                        = build_market_states(fivefactor, mkt_daily)
     macrofactor                     = build_macro_factors(macro_df)
@@ -741,7 +745,8 @@ def load_all(
         fivefactor=fivefactor, riskfree=riskfree, mkt_daily=mkt_daily,
         df=df, macro_df=macro_df, raw=raw,
         ret=ret, price=price,
-        signal_ret=signal_ret, signal_date=signal_date, provisional=provisional,
+        signal_ret=signal_ret, signal_days=signal_days, signal_date=signal_days.iloc[-1],
+        provisional=provisional,
         mkt=mkt, vol=vol,
         macrofactor=macrofactor, sevenfactor=sevenfactor,
     )

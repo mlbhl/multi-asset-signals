@@ -5,6 +5,8 @@ run.py — Run one or more analyses on a single data load
   python run.py robustness               Section 4: robustness checks
   python run.py driving                  Section 5: driving forces
   python run.py optimized                Section 6: optimised portfolio vs. benchmark
+  python run.py ml-optimized --source yfinance
+                                         the same optimisation on ridge regression forecasts
   python run.py charts                   signal portfolio charts
   python run.py main charts              several at once
   python run.py all                      everything
@@ -15,6 +17,7 @@ data, and to results/<source>/ for the others (e.g. results/yfinance/).
 from __future__ import annotations
 
 import argparse
+import math
 import os
 import warnings
 warnings.filterwarnings('ignore')
@@ -24,7 +27,9 @@ matplotlib.use('Agg')
 from dotenv import load_dotenv
 load_dotenv()
 
-from src.analysis import charts, driving_forces, main_test, optimized_port, robustness
+from src.analysis import (
+    charts, driving_forces, main_test, ml_optimized, optimized_port, robustness,
+)
 from src.config import DEFAULT_CONFIG, RESULTS_DIR
 from src.data_loader import load_all
 
@@ -46,9 +51,28 @@ ANALYSES = {
         data, cfg, h_period=a.h_period, to_cons=a.to_cons,
         start=a.start_date or ('2016' if a.source == 'excel' else None),
         chart=not a.no_chart, out_dir=out),
+    'ml-optimized': lambda data, cfg, a, out: ml_optimized.run(
+        data, cfg, alpha=a.ridge_alpha, h_period=a.h_period, to_cons=a.to_cons,
+        start=a.start_date, chart=not a.no_chart, out_dir=out),
     'charts':     lambda data, cfg, a, out: charts.run(
         data, cfg, alloc_start=a.alloc_start, out_dir=out),
 }
+
+# Needs the daily prices and the market index that only this source loads
+YFINANCE_ONLY = 'ml-optimized'
+
+
+def _penalty(text: str) -> float | None:
+    """A positive number, or None for 'auto'."""
+    if text == 'auto':
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not 0 < value < math.inf:
+        raise argparse.ArgumentTypeError(f"needs 'auto' or a number above 0, got {text!r}")
+    return value
 
 
 def parse_args() -> argparse.Namespace:
@@ -77,7 +101,7 @@ def parse_args() -> argparse.Namespace:
     g.add_argument('--n-sampled-assets', type=int, default=10,
                    help='Assets per random sub-sample (default: 10)')
 
-    g = p.add_argument_group('optimized')
+    g = p.add_argument_group('optimized and ml-optimized')
     g.add_argument('--no-chart', action='store_true', help='Skip chart rendering')
     g.add_argument('--h-period', type=int, default=1,
                    help='Weight-smoothing holding period in months (default: 1)')
@@ -87,15 +111,26 @@ def parse_args() -> argparse.Namespace:
                    help='Chart / stats start year (default: 2016 for excel, '
                         'otherwise the first optimised month)')
 
+    g = p.add_argument_group('ml-optimized')
+    g.add_argument('--ridge-alpha', type=_penalty, default='auto', metavar='auto|NUMBER',
+                   help='Ridge penalty: auto picks one each month by leaving out past months one '
+                        'at a time; a larger number shrinks the coefficients more (default: auto)')
+
     g = p.add_argument_group('charts')
     g.add_argument('--alloc-start', default=None,
                    help='Allocation chart start (default: 4 years before the last data year)')
-    return p.parse_args()
+
+    args = p.parse_args()
+    if YFINANCE_ONLY in args.analyses and args.source != 'yfinance':
+        p.error(f'{YFINANCE_ONLY} needs --source yfinance')
+    return args
 
 
 def main() -> None:
     args  = parse_args()
     names = list(ANALYSES) if 'all' in args.analyses else list(dict.fromkeys(args.analyses))
+    if args.source != 'yfinance':
+        names = [name for name in names if name != YFINANCE_ONLY]
 
     config = SOURCE_CONFIGS.get(args.source, DEFAULT_CONFIG)
     if args.lag is not None:
