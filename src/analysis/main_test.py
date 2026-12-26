@@ -10,11 +10,9 @@ from datetime import date
 from pathlib import Path
 
 import pandas as pd
-import matplotlib.pyplot as plt
-import matplotlib.dates as mdates
 
 from src.config import DEFAULT_CONFIG, RESULTS_DIR, ModelConfig
-from src.performance import summary_stats, factor_reg, rebase
+from src.performance import summary_stats, factor_reg
 from src.portfolio import generate_results, test_signal
 
 
@@ -24,7 +22,6 @@ from src.portfolio import generate_results, test_signal
 def run(
     data: dict,
     config: ModelConfig = DEFAULT_CONFIG,
-    chart: bool = True,
     out_dir: Path = RESULTS_DIR,
 ) -> None:
     ret        = data['ret']
@@ -139,16 +136,9 @@ def run(
     ff7_lo = _ff7_table(pf_cost_lo)
 
     # ------------------------------------------------------------------
-    # 8. Charts (optional)
+    # 8. Excel export
     # ------------------------------------------------------------------
     out_dir.mkdir(parents=True, exist_ok=True)
-    if chart:
-        print("Rendering charts …")
-        _plot_main(picks_ls, picks_lo, out_dir)
-
-    # ------------------------------------------------------------------
-    # 9. Excel export
-    # ------------------------------------------------------------------
     out_path = out_dir / f"main_test_{date.today():%Y%m%d}.xlsx"
     print(f"Writing {out_path} …")
 
@@ -179,36 +169,3 @@ def run(
         for sig in ['mom', 'rev', 'seas', 'ftrd', 'strd', 'comb']:
             _write(weights_ls[sig], f'weights_ls_{sig}_hist')
             _write(weights_lo[sig], f'weights_lo_{sig}_hist')
-
-
-# ============================================================
-# Chart helpers
-# ============================================================
-def _plot_main(picks_ls: pd.DataFrame, picks_lo: pd.DataFrame, out_dir: Path) -> None:
-    custom_start = str(picks_ls.index[-1].year - 3)
-
-    fig, ((ax1, ax2), (ax3, ax4)) = plt.subplots(2, 2, figsize=(10, 7), sharex='col')
-
-    ax1.plot(rebase(picks_lo), linewidth=1)
-    ax1.set_title('Long-only (since inception)', fontsize=10)
-    ax1.legend(picks_lo.columns, loc='upper left', fontsize=8)
-
-    ax2.plot(rebase(picks_lo, custom_start), linewidth=1)
-    ax2.set_title(f'Long-only (since {custom_start})', fontsize=10)
-    ax2.legend(picks_lo.columns, loc='lower left', fontsize=8)
-
-    ax3.plot(rebase(picks_ls), linewidth=1)
-    ax3.set_title('Long-short (since inception)', fontsize=10)
-    ax3.legend(picks_ls.columns, loc='upper left', fontsize=8)
-    ax3.xaxis.set_major_locator(mdates.AutoDateLocator(maxticks=8))
-    ax3.xaxis.set_major_formatter(mdates.DateFormatter('%Y'))
-
-    ax4.plot(rebase(picks_ls, custom_start), linewidth=1)
-    ax4.set_title(f'Long-short (since {custom_start})', fontsize=10)
-    ax4.legend(picks_ls.columns, loc='upper left', fontsize=8)
-    ax4.xaxis.set_major_locator(mdates.YearLocator())
-    ax4.xaxis.set_major_formatter(mdates.DateFormatter('%Y'))
-
-    plt.tight_layout()
-    fig.savefig(out_dir / f"chart_cumulative_{date.today():%Y%m%d}.png", dpi=150)
-    plt.close(fig)

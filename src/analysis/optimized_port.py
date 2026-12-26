@@ -17,8 +17,8 @@ The minimum and maximum weight of each asset and asset group are set in
 src/config.py (ASSET_LIMITS, GROUP_LIMITS).
 
 Output saved to: results/optimized_port_YYYYMMDD.xlsx
-                 results/chart_opt_port_YYYYMMDD.png     performance vs. benchmark
-                 results/chart_opt_weights_YYYYMMDD.png  latest weights and history
+                 results/chart_opt_YYYYMMDD.png          performance and weights
+                 results/chart_opt_exp_ret_YYYYMMDD.png  expected return history
 """
 from __future__ import annotations
 
@@ -28,15 +28,18 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+import matplotlib.dates as mdates
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.ticker import PercentFormatter
 
 from src.analysis.charts import (
-    ASSET_COLORS, GRID, GROUP_COLORS, INK, INK_2, STYLE, draw_allocation, weight_label,
+    ASSET_COLORS, AXIS, GRID, GROUP_COLORS, INK, INK_2, STYLE, draw_allocation, percent_axis,
+    weight_label,
 )
 from src.config import (
-    ASSET_GROUPS, ASSET_LIMITS, DEFAULT_CONFIG, GROUP_LIMITS, ModelConfig, RESULTS_DIR,
+    ASSET_GROUPS, ASSET_LIMITS, ASSET_TITLES, DEFAULT_CONFIG, GROUP_LIMITS, ModelConfig,
+    RESULTS_DIR,
 )
 from src.performance import summary_stats, rebase
 from src.portfolio import generate_portfolio, generate_signals
@@ -165,10 +168,13 @@ def run(
     # ------------------------------------------------------------------
     out_dir.mkdir(parents=True, exist_ok=True)
     if chart:
+        implied = expected_returns(score, vols, covs, bm_wgt, 0, config.gamma)   # IC = 0: no signal
+        implied = implied.reindex(months, method='ffill')
+        label   = weight_label(data)
         with plt.rc_context(STYLE):
             figures = {
-                'opt_port':    _plot_portfolio(port),
-                'opt_weights': _plot_weights(latest, opt_wgt[start:], weight_label(data)),
+                'opt':         _plot_optimized(port, stats, latest, opt_wgt[start:], label),
+                'opt_exp_ret': _plot_expected_returns(exp_ret[start:], implied[start:], label),
             }
             for name, fig in figures.items():
                 fig.savefig(out_dir / f"chart_{name}_{date.today():%Y%m%d}.png", dpi=150)
@@ -190,57 +196,128 @@ def run(
 # ============================================================
 # Chart helpers
 # ============================================================
-def _plot_portfolio(port: pd.DataFrame) -> plt.Figure:
-    """Cumulative index of both portfolios, and the optimised one relative to the benchmark."""
-    relative = port['optimized'] / port['bm'] - 1
+def _draw_stats(ax: plt.Axes, stats: pd.DataFrame) -> None:
+    """Table of the main statistics, one row per portfolio."""
+    active  = stats.loc['mean'] - stats.at['mean', 'bm']
+    stats   = pd.concat([stats, active.to_frame('active').T])
+    columns = {
+        'Mean return':       ('mean',         '{:.2%}'),
+        'CAGR':              ('cagr',         '{:.2%}'),
+        'Volatility':        ('vol',          '{:.2%}'),
+        'Sharpe ratio':      ('sharpe',       '{:.2f}'),
+        'Max drawdown':      ('mdd',          '{:.1%}'),
+        'Worst month':       ('min',          '{:.1%}'),
+        'Active return':     ('active',       '{:.2%}'),
+        'Tracking error':    ('te',           '{:.2%}'),
+        'Information ratio': ('ir',           '{:.2f}'),
+        'Monthly turnover':  ('avg_turnover', '{:.1%}'),
+    }
+    rows = []
+    for port, name in (('optimized', 'Optimised'), ('bm', 'Benchmark')):
+        blank = ('active', 'te', 'ir') if port == 'bm' else ()   # measured against itself
+        rows.append([name] + ['–' if key in blank else fmt.format(stats.at[key, port])
+                              for key, fmt in columns.values()])
 
-    fig, (ax1, ax2) = plt.subplots(
-        2, 1, figsize=(10, 6.5), sharex=True, gridspec_kw={'height_ratios': [2, 1]})
+    table = ax.table(rows, colLabels=['', *columns], bbox=[0, 0, 1, 1], edges='horizontal')
+    table.auto_set_font_size(False)
+    for (row, col), cell in table.get_celld().items():
+        cell.set_edgecolor(GRID)
+        cell.set_text_props(fontsize=9 if row == 0 else 11, color=INK_2 if row == 0 else INK,
+                            ha='left' if col == 0 else 'center')
+    ax.axis('off')
+
+
+def _plot_optimized(
+    port: pd.DataFrame, stats: pd.DataFrame, latest: pd.DataFrame, weights: pd.DataFrame,
+    label: str,
+) -> plt.Figure:
+    """
+    Top: performance statistics. Left: cumulative index of both portfolios, and the
+    optimised one relative to the benchmark. Right: latest weights against the
+    benchmark and the limits, and group weights over time.
+    """
+    fig, axs = plt.subplot_mosaic(
+        [['stats', 'stats'], ['index', 'latest'], ['relative', 'groups']],
+        figsize=(17, 11), layout='constrained', height_ratios=[0.27, 1.25, 1])
+    ax1, ax2, ax3, ax4 = (axs[k] for k in ('index', 'latest', 'relative', 'groups'))
+    fig.get_layout_engine().set(w_pad=0.15, h_pad=0.12)
+
+    _draw_stats(axs['stats'], stats)
+    axs['stats'].set_title(
+        f'Performance, {port.index[0]:%Y-%m} to {port.index[-1]:%Y-%m} '
+        f'(annual, excess of cash, after costs; turnover is one-way)')
+
+    above = dict(loc='lower left', bbox_to_anchor=(0, 1), borderaxespad=0.3,
+                 columnspacing=1.2, handlelength=1.5)
 
     ax1.plot(port.index, port['optimized'], color='#257de0', linewidth=2, label='Optimised')
     ax1.plot(port.index, port['bm'], color=INK_2, linewidth=2, label='Benchmark (equal weight)')
-    ax1.set_title(f'Cumulative excess return after costs, {port.index[0]:%Y-%m} = 1,000')
+    ax1.set_title(f'Cumulative excess return after costs, {port.index[0]:%Y-%m} = 1,000', pad=28)
     ax1.yaxis.set_major_formatter('{x:,.0f}')
-    ax1.legend(loc='upper left')
+    ax1.legend(ncol=2, **above)
 
-    ax2.axhline(0, color=INK, linewidth=1)
-    ax2.plot(relative.index, relative, color='#257de0', linewidth=2)
-    ax2.set_title('Optimised relative to benchmark, cumulative')
-    ax2.yaxis.set_major_formatter(PercentFormatter(1, decimals=1))
-    ax2.set_xlim(port.index[0], port.index[-1])
+    relative = port['optimized'] / port['bm'] - 1
+    ax3.axhline(0, color=INK, linewidth=1)
+    ax3.plot(relative.index, relative, color='#257de0', linewidth=2)
+    ax3.set_title('Optimised relative to benchmark, cumulative')
+    ax3.yaxis.set_major_formatter(PercentFormatter(1, decimals=1))
+    for ax in (ax1, ax3):
+        ax.set_xlim(port.index[0], port.index[-1])
 
-    fig.tight_layout()
-    return fig
-
-
-def _plot_weights(latest: pd.DataFrame, weights: pd.DataFrame, label: str) -> plt.Figure:
-    """Latest weights against the benchmark and limits, and group weights over time."""
     assets = latest.loc[weights.columns]
     x      = np.arange(len(assets))
-
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 8.5))
-
-    ax1.bar(x, assets['max'] - assets['min'], bottom=assets['min'], width=0.84, color=GRID)
-    ax1.bar(x, assets['optimized'], width=0.6, color=[ASSET_COLORS[a] for a in assets.index])
-    ax1.hlines(assets['bm'], x - 0.42, x + 0.42, color=INK, linewidth=1.5)
+    ax2.bar(x, assets['max'] - assets['min'], bottom=assets['min'], width=0.84, color=GRID)
+    ax2.bar(x, assets['optimized'], width=0.6, color=[ASSET_COLORS[a] for a in assets.index])
+    ax2.hlines(assets['bm'], x - 0.42, x + 0.42, color=INK, linewidth=1.5)
     for i, (weight, top) in enumerate(zip(assets['optimized'], assets['max'])):
-        ax1.annotate(f'{weight:.1%}', (i, max(weight, top)), xytext=(0, 4),
+        ax2.annotate(f'{weight:.1%}', (i, max(weight, top)), xytext=(0, 4),
                      textcoords='offset points', ha='center', fontsize=9)
-    ax1.set_xticks(x, assets.index)
-    ax1.set_ylim(0, assets[['optimized', 'bm', 'max']].max().max() * 1.12)
-    ax1.yaxis.set_major_formatter(PercentFormatter(1))
-    ax1.set_ylabel('Weight')
-    ax1.set_title(f'Optimised weights {label}', pad=28)
+    ax2.set_xticks(x, assets.index)
+    ax2.set_ylim(0, assets[['optimized', 'bm', 'max']].max().max() * 1.12)
+    percent_axis(ax2)
+    ax2.set_ylabel('Weight')
+    ax2.set_title(f'Optimised weights {label}', pad=28)
     handles = [Patch(color=c, label=f"{g} {latest.loc[g, 'optimized']:.0%}")
                for g, c in GROUP_COLORS.items()]
     handles += [Line2D([], [], color=INK, linewidth=1.5, label='Benchmark'),
                 Patch(color=GRID, label='Min-max limit')]
-    ax1.legend(handles=handles, loc='lower left', bbox_to_anchor=(0, 1), ncol=5, borderaxespad=0.3)
+    ax2.legend(handles=handles, ncol=5, **above)
 
-    draw_allocation(ax2, weights)
-    ax2.set_ylim(0, 1)
-    ax2.set_title('Optimised weights by asset group', pad=28)
-    ax2.legend(loc='lower left', bbox_to_anchor=(0, 1), ncol=3, borderaxespad=0.3)
+    draw_allocation(ax4, weights)
+    ax4.set_ylim(0, 1)
+    ax4.set_title('Optimised weights by asset group', pad=28)
+    ax4.legend(ncol=3, **above)
 
-    fig.tight_layout()
+    return fig
+
+
+def _plot_expected_returns(
+    exp_ret: pd.DataFrame, implied: pd.DataFrame, label: str,
+) -> plt.Figure:
+    """Expected return of each asset and the part implied by the benchmark over
+    time. The gap between the two is what the signals add or take away."""
+    fig, axs = plt.subplots(3, 5, figsize=(16, 9), sharex=True, sharey='row')
+    for ax, asset in zip(axs.flat, exp_ret):
+        ax.axhline(0, color=AXIS, linewidth=1)
+        ax.plot(implied.index, implied[asset], color=INK_2, linewidth=1.5)
+        ax.plot(exp_ret.index, exp_ret[asset], color=ASSET_COLORS[asset], linewidth=1.5)
+        ax.set_title(f'{ASSET_TITLES[asset]}  {exp_ret[asset].iloc[-1]:.1%}')
+    for ax in axs[:, 0]:
+        percent_axis(ax)
+    axs[0, 0].set_xlim(exp_ret.index[0], exp_ret.index[-1])
+    axs[0, 0].xaxis.set_major_locator(mdates.AutoDateLocator(minticks=3, maxticks=6))
+    axs[0, 0].xaxis.set_major_formatter(mdates.DateFormatter('%Y'))
+
+    # Hide unused panels; the panel above each one takes over its date labels
+    n_cols = axs.shape[1]
+    for i in range(len(exp_ret.columns), axs.size):
+        axs.flat[i].set_visible(False)
+        axs.flat[i - n_cols].tick_params(axis='x', labelbottom=True)
+
+    fig.suptitle(f'Annual expected excess return in the optimiser (each row has its own scale). '
+                 f'Beside each name: value {label}', x=0.01, ha='left')
+    handles  = [Line2D([], [], color=c, label=g) for g, c in GROUP_COLORS.items()]
+    handles += [Line2D([], [], color=INK_2, label='Implied by the benchmark (no signal)')]
+    fig.legend(handles=handles, loc='lower right', bbox_to_anchor=(0.99, 0.12))
+    fig.tight_layout(rect=(0, 0, 1, 0.98))
     return fig

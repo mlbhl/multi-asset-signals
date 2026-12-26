@@ -5,7 +5,7 @@ run.py — Run one or more analyses on a single data load
   python run.py robustness               Section 4: robustness checks
   python run.py driving                  Section 5: driving forces
   python run.py optimized                Section 6: optimised portfolio vs. benchmark
-  python run.py charts                   portfolio and signal charts
+  python run.py charts                   signal portfolio charts
   python run.py main charts              several at once
   python run.py all                      everything
 
@@ -37,8 +37,7 @@ SOURCE_CONFIGS = {
 }
 
 ANALYSES = {
-    'main':       lambda data, cfg, a, out: main_test.run(
-        data, cfg, chart=not a.no_chart, out_dir=out),
+    'main':       lambda data, cfg, a, out: main_test.run(data, cfg, out_dir=out),
     'robustness': lambda data, cfg, a, out: robustness.run(
         data, cfg, n_samples=a.n_universe_samples, n_assets=a.n_sampled_assets, seed=a.seed,
         out_dir=out),
@@ -48,8 +47,7 @@ ANALYSES = {
         start=a.start_date or ('2016' if a.source == 'excel' else None),
         chart=not a.no_chart, out_dir=out),
     'charts':     lambda data, cfg, a, out: charts.run(
-        data, cfg, alloc_start=a.alloc_start, signal_start=a.signal_start,
-        out_dir=out),
+        data, cfg, alloc_start=a.alloc_start, out_dir=out),
 }
 
 
@@ -71,9 +69,6 @@ def parse_args() -> argparse.Namespace:
                    help='Trading days from the signal to the month-end trade; needs '
                         'daily prices (default: 1 for yfinance, otherwise 0)')
 
-    g = p.add_argument_group('main, optimized')
-    g.add_argument('--no-chart', action='store_true', help='Skip chart rendering')
-
     g = p.add_argument_group('robustness')
     g.add_argument('--seed', type=int, default=42,
                    help='Random seed for universe sampling (default: 42)')
@@ -83,6 +78,7 @@ def parse_args() -> argparse.Namespace:
                    help='Assets per random sub-sample (default: 10)')
 
     g = p.add_argument_group('optimized')
+    g.add_argument('--no-chart', action='store_true', help='Skip chart rendering')
     g.add_argument('--h-period', type=int, default=1,
                    help='Weight-smoothing holding period in months (default: 1)')
     g.add_argument('--to-cons', type=float, default=10.0,
@@ -94,8 +90,6 @@ def parse_args() -> argparse.Namespace:
     g = p.add_argument_group('charts')
     g.add_argument('--alloc-start', default=None,
                    help='Allocation chart start (default: 4 years before the last data year)')
-    g.add_argument('--signal-start', default=None,
-                   help='Signal history start (default: 2 years before the last data year)')
     return p.parse_args()
 
 

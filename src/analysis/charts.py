@@ -1,16 +1,13 @@
 """
-charts.py — Portfolio and signal charts
+charts.py — Signal portfolio charts
 
 Charts (saved to results/chart_<name>_YYYYMMDD.png):
-  frontier        ex-post efficient frontier vs. assets and long-only strategies
-  scorecard       latest combined long-only tilt by asset
-  signal_heatmap  latest long-only tilt by asset and signal
-  allocation      combined long-only allocation by asset group over time
-  signal_history  combined long-short weight history by asset
-  latest_weights  latest long-short weights by strategy
+  frontier  ex-post efficient frontier vs. assets and long-only strategies
+  comb      the combined portfolio and its signals: cumulative returns, latest
+            weights, and long-only allocation by asset group over time
 
-Tilts are measured against the equal-weight benchmark. The three charts of latest
-weights name the month to hold them in and the last price date they are based on.
+The latest weights name the month to hold them in and the last price date they
+are based on. The optimised portfolio has its own charts in optimized_port.py.
 """
 from __future__ import annotations
 
@@ -21,13 +18,12 @@ import cvxpy as cp
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-import matplotlib.dates as mdates
-import seaborn as sns
-from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
-from matplotlib.ticker import PercentFormatter
+from matplotlib.ticker import LogLocator, MaxNLocator, NullLocator, PercentFormatter
 
-from src.config import ASSET_GROUPS, ASSET_TITLES, DEFAULT_CONFIG, ModelConfig, RESULTS_DIR
+from src.config import ASSET_GROUPS, DEFAULT_CONFIG, ModelConfig, RESULTS_DIR
+from src.performance import rebase
 from src.portfolio import generate_results
 
 
@@ -39,7 +35,9 @@ SIGNAL_NAMES = {
 INK, INK_2, GRID, AXIS = '#191919', '#666666', '#e7e7e7', '#c2c2c2'
 GROUP_COLORS = dict(zip(ASSET_GROUPS, ['#257de0', '#f47230', '#00b894']))
 ASSET_COLORS = {a: GROUP_COLORS[g] for g, members in ASSET_GROUPS.items() for a in members}
-DIVERGING    = LinearSegmentedColormap.from_list('tilt', ['#dc3c3d', '#efefef', '#257de0'])
+SIGNAL_COLORS = {   # kept apart from the asset group colours
+    'mom': '#7b4bd1', 'rev': '#008a17', 'seas': '#ec4647', 'ftrd': '#d6338a', 'strd': '#9a6b00',
+}
 
 STYLE = {
     'axes.spines.top': False, 'axes.spines.right': False,
@@ -61,8 +59,15 @@ def weight_label(data: dict) -> str:
     return f"for {month} (prices to {data['signal_date']:%Y-%m-%d}{status})"
 
 
-def _group_legend(target, **kwargs) -> None:
-    target.legend(handles=[Patch(color=c, label=g) for g, c in GROUP_COLORS.items()], **kwargs)
+def _group_legend(target, extra: list = (), **kwargs) -> None:
+    handles = [Patch(color=c, label=g) for g, c in GROUP_COLORS.items()]
+    target.legend(handles=[*handles, *extra], **kwargs)
+
+
+def percent_axis(ax: plt.Axes) -> None:
+    """Whole-percent y labels, on steps that need no rounding (1, 2, 5, 10 …)."""
+    ax.yaxis.set_major_locator(MaxNLocator(6, steps=[1, 2, 5, 10]))
+    ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
 
 
 def _symmetric_limit(values) -> float:
@@ -188,69 +193,7 @@ def plot_frontier(price: pd.DataFrame, portfolios_lo: dict[str, pd.Series]) -> p
 
 
 # ============================================================
-# Latest positions
-# ============================================================
-def latest_tilts(weights_lo: dict[str, pd.DataFrame]) -> pd.DataFrame:
-    """Latest long-only weight minus the equal-weight benchmark (assets x signals)."""
-    asof = weights_lo['comb'].index[-1]
-    bm   = weights_lo['bm'].loc[asof]
-    return pd.DataFrame({s: weights_lo[s].loc[asof] - bm for s in SIGNAL_NAMES})
-
-
-def plot_scorecard(tilts: pd.DataFrame, label: str) -> plt.Figure:
-    comb = tilts['comb']
-    fig, ax = plt.subplots(figsize=(9, 4.5))
-    ax.bar(comb.index, comb, width=0.6, color=[ASSET_COLORS[a] for a in comb.index])
-    ax.axhline(0, color=AXIS, linewidth=1)
-    limit = _symmetric_limit(comb)
-    ax.set_ylim(-limit, limit)
-    ax.yaxis.set_major_formatter(PercentFormatter(1))
-    ax.set_ylabel('Weight minus benchmark')
-    ax.set_title(f'Asset class scorecard: combined long-only weights {label}', pad=28)
-    _group_legend(ax, loc='lower left', bbox_to_anchor=(0, 1), ncol=3, borderaxespad=0.3)
-    fig.tight_layout()
-    return fig
-
-
-def plot_signal_heatmap(tilts: pd.DataFrame, label: str) -> plt.Figure:
-    limit = float(tilts.abs().max().max())
-    fig, ax = plt.subplots(figsize=(8, 6))
-    sns.heatmap(tilts.rename(columns=SIGNAL_NAMES) * 100, ax=ax, cmap=DIVERGING,
-                vmin=-limit * 100, vmax=limit * 100, annot=True, fmt='+.1f',
-                linewidths=2, linecolor='white', cbar=False)
-    ax.xaxis.tick_top()
-    ax.tick_params(length=0)
-    ax.tick_params(axis='y', rotation=0)
-    ax.set_ylabel('')
-    ax.set_title(f'Long-only weight minus benchmark (%p) {label}', pad=12)
-    fig.tight_layout()
-    return fig
-
-
-def plot_latest_weights(weights_ls: dict[str, pd.DataFrame], label: str) -> plt.Figure:
-    asof   = weights_ls['comb'].index[-1]
-    latest = pd.DataFrame({s: weights_ls[s].loc[asof] for s in SIGNAL_NAMES})
-    limit  = _symmetric_limit(latest)
-    colors = [ASSET_COLORS[a] for a in latest.index]
-
-    fig, axs = plt.subplots(2, 3, figsize=(15, 7), sharey=True)
-    for ax, (sig, name) in zip(axs.flat, SIGNAL_NAMES.items()):
-        ax.bar(latest.index, latest[sig], width=0.6, color=colors)
-        ax.axhline(0, color=AXIS, linewidth=1)
-        ax.set_title(name)
-        ax.tick_params(axis='x', rotation=45)
-    axs[0, 0].set_ylim(-limit, limit)
-    axs[0, 0].yaxis.set_major_formatter(PercentFormatter(1))
-    for ax in axs[:, 0]:
-        ax.set_ylabel('Long-short weight')
-    fig.suptitle(f'Long-short weights by strategy {label}', x=0.01, ha='left')
-    _group_legend(fig, loc='upper right', ncol=3)
-    fig.tight_layout(rect=(0, 0, 1, 0.98))
-    return fig
-
-
-# ============================================================
-# History
+# Combined portfolio
 # ============================================================
 def draw_allocation(ax: plt.Axes, weights: pd.DataFrame) -> None:
     """Stack the total weight of each asset group over time."""
@@ -263,44 +206,90 @@ def draw_allocation(ax: plt.Axes, weights: pd.DataFrame) -> None:
     ax.set_ylabel('Weight')
 
 
-def plot_allocation(weights: pd.DataFrame, start: str) -> plt.Figure:
+def _plot_index(ax: plt.Axes, portfolios: pd.DataFrame, start: str | None, name: str) -> None:
+    """Cumulative index of the signals, their combination and the benchmark, if any."""
+    index = rebase(portfolios, start)
+    for key in index:
+        if key == 'bm':
+            style = dict(color=INK_2, linewidth=1.5, linestyle=(0, (4, 2)), zorder=1.5)
+        elif key == 'comb':
+            style = dict(color=INK, linewidth=2.2, zorder=3)
+        else:
+            style = dict(color=SIGNAL_COLORS[key], linewidth=1.5)
+        ax.plot(index.index, index[key], label={**SIGNAL_NAMES, 'bm': 'Benchmark'}[key], **style)
+    ax.set_xlim(index.index[0], index.index[-1])
+    ax.yaxis.set_major_formatter('{x:,.0f}')
+    ax.set_title(f'{name}, {index.index[0]:%Y-%m} = 1,000')
+
+
+def plot_comb(
+    weights_ls: dict[str, pd.DataFrame],
+    weights_lo: dict[str, pd.DataFrame],
+    portfolios_ls: dict[str, pd.Series],
+    portfolios_lo: dict[str, pd.Series],
+    signals: tuple[str, ...],
+    label: str,
+    alloc_start: str,
+) -> plt.Figure:
     """
-    Stacked group allocation. The total is not fixed at 100%: the trend signals
-    let the net position vary over time.
+    Combined portfolio and the signals behind it: cumulative returns, latest
+    weights, and long-only allocation by asset group.
+
+    The long-only allocation is not fixed at 100%: the trend signals let the net
+    position vary over time.
     """
-    fig, ax = plt.subplots(figsize=(10, 5))
-    draw_allocation(ax, weights[start:])
-    ax.axhline(1, color=INK, linewidth=1.5, linestyle=(0, (4, 3)), label='100% invested')
-    ax.set_title('Combined long-only allocation by asset group', pad=28)
-    ax.legend(loc='lower left', bbox_to_anchor=(0, 1), ncol=4, borderaxespad=0.3)
-    fig.tight_layout()
-    return fig
+    names = [*signals, 'comb']
+    asof  = weights_lo['comb'].index[-1]
 
+    fig = plt.figure(figsize=(14, 18), layout='constrained')
+    fig.get_layout_engine().set(w_pad=0.12, h_pad=0.1)
+    top, mid, low = fig.subfigures(3, 1, height_ratios=[7.5, 6.5, 4])
 
-def plot_signal_history(weights: pd.DataFrame, start: str) -> plt.Figure:
-    weights = weights[start:]
-    limit   = _symmetric_limit(weights)
+    # Cumulative returns: whole sample (log scale) and the last three years
+    axs    = top.subplots(2, 2)
+    recent = str(asof.year - 3)
+    for row, name, portfolios, keys in (
+        (axs[0], 'Long-only', portfolios_lo, [*names, 'bm']),
+        (axs[1], 'Long-short', portfolios_ls, names),
+    ):
+        index = pd.DataFrame({k: portfolios[k] for k in keys}).dropna()
+        _plot_index(row[0], index, None, f'{name} (log scale)')
+        row[0].set_yscale('log')
+        row[0].yaxis.set_major_locator(LogLocator(subs=(1, 2, 3, 5)))
+        row[0].yaxis.set_major_formatter('{x:,.0f}')
+        row[0].yaxis.set_minor_locator(NullLocator())
+        _plot_index(row[1], index, recent, name)
+    top.suptitle('Cumulative excess return after costs', x=0.01, ha='left')
+    top.legend(*axs[0, 0].get_legend_handles_labels(), loc='upper right', ncol=len(names) + 1)
 
-    fig, axs = plt.subplots(3, 5, figsize=(14, 7), sharex=True, sharey=True)
-    for ax, asset in zip(axs.flat, weights.columns):
-        ax.axhline(0, color=AXIS, linewidth=1)
-        ax.plot(weights.index, weights[asset], color=ASSET_COLORS[asset], linewidth=1.5)
-        ax.axvspan(weights.index[-2], weights.index[-1], color=INK_2, alpha=0.15, linewidth=0)
-        ax.set_title(ASSET_TITLES[asset], fontsize=10)
-    axs[0, 0].set_ylim(-limit, limit)
-    axs[0, 0].yaxis.set_major_formatter(PercentFormatter(1))
-    axs[0, 0].xaxis.set_major_locator(mdates.AutoDateLocator(minticks=3, maxticks=5))
-    axs[0, 0].xaxis.set_major_formatter(mdates.DateFormatter('%y-%m'))
+    # Latest weights: long-only above, long-short below
+    axs = mid.subplots(2, len(names), sharex=True, sharey='row')
+    for row, weights in zip(axs, (weights_lo, weights_ls)):
+        latest = pd.DataFrame({s: weights[s].loc[asof] for s in names})
+        for ax, sig in zip(row, names):
+            ax.bar(latest.index, latest[sig], width=0.7,
+                   color=[ASSET_COLORS[a] for a in latest.index])
+            ax.axhline(0, color=AXIS, linewidth=1)
+            ax.set_title(SIGNAL_NAMES[sig])
+            ax.tick_params(axis='x', rotation=90)
+        limit = _symmetric_limit(latest)
+        row[0].set_ylim(0 if weights is weights_lo else -limit, limit)
+        percent_axis(row[0])
+    for ax in axs[0]:
+        x = np.arange(len(weights_lo['bm'].columns))
+        ax.hlines(weights_lo['bm'].loc[asof], x - 0.42, x + 0.42, color=INK, linewidth=1.5)
+    axs[0, 0].set_ylabel('Long-only weight')
+    axs[1, 0].set_ylabel('Long-short weight')
+    mid.suptitle(f'Weights {label}', x=0.01, ha='left')
+    _group_legend(mid, extra=[Line2D([], [], color=INK, linewidth=1.5, label='Benchmark')],
+                  loc='upper right', ncol=4)
 
-    # Hide unused panels; the panel above each one takes over its date labels
-    n_cols = axs.shape[1]
-    for i in range(len(weights.columns), axs.size):
-        axs.flat[i].set_visible(False)
-        axs.flat[i - n_cols].tick_params(axis='x', labelbottom=True)
-
-    fig.suptitle('Combined long-short weight by asset (shaded: latest month)', x=0.01, ha='left')
-    _group_legend(fig, loc='upper right', ncol=3)
-    fig.tight_layout(rect=(0, 0, 1, 0.98))
+    # Long-only allocation over time
+    ax = low.subplots()
+    draw_allocation(ax, weights_lo['comb'][alloc_start:])
+    ax.axhline(1, color=INK, linewidth=1.5, linestyle=(0, (5, 3)), label='100% invested')
+    low.suptitle('Combined long-only allocation by asset group', x=0.01, ha='left')
+    low.legend(*ax.get_legend_handles_labels(), loc='upper right', ncol=4)
     return fig
 
 
@@ -311,34 +300,25 @@ def run(
     data: dict,
     config: ModelConfig = DEFAULT_CONFIG,
     alloc_start: str | None = None,
-    signal_start: str | None = None,
     out_dir: Path = RESULTS_DIR,
 ) -> None:
     """
     alloc_start  : allocation chart start (default: 4 years before the last data year)
-    signal_start : signal history start (default: 2 years before the last data year)
     """
     print("Generating portfolios …")
-    (weights_ls, _, _, _,
+    (weights_ls, _, _, portfolios_cost_ls,
      weights_lo, _, _, portfolios_cost_lo) = generate_results(
         data['ret'], config, signal_ret=data['signal_ret'])
 
-    asof         = weights_lo['comb'].index[-1]
-    label        = weight_label(data)
-    tilts        = latest_tilts(weights_lo)
-    alloc_start  = alloc_start  or str(asof.year - 4)
-    signal_start = signal_start or str(asof.year - 2)
+    alloc_start = alloc_start or str(weights_lo['comb'].index[-1].year - 4)
 
     print("Rendering charts …")
     out_dir.mkdir(parents=True, exist_ok=True)
     with plt.rc_context(STYLE):
         figures = {
-            'frontier':       plot_frontier(data['price'], portfolios_cost_lo),
-            'scorecard':      plot_scorecard(tilts, label),
-            'signal_heatmap': plot_signal_heatmap(tilts, label),
-            'allocation':     plot_allocation(weights_lo['comb'], alloc_start),
-            'signal_history': plot_signal_history(weights_ls['comb'], signal_start),
-            'latest_weights': plot_latest_weights(weights_ls, label),
+            'frontier': plot_frontier(data['price'], portfolios_cost_lo),
+            'comb':     plot_comb(weights_ls, weights_lo, portfolios_cost_ls, portfolios_cost_lo,
+                                  config.comb_signals, weight_label(data), alloc_start),
         }
         for name, fig in figures.items():
             out_path = out_dir / f"chart_{name}_{date.today():%Y%m%d}.png"
