@@ -23,6 +23,7 @@ Output saved to: results/optimized_port_YYYYMMDD.xlsx
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -86,6 +87,7 @@ def run(
     to_cons: float = 10.0,
     start: str | None = None,
     chart: bool = True,
+    out_dir: Path = RESULTS_DIR,
 ) -> None:
     """
     h_period  : weight-smoothing holding period (months)
@@ -161,7 +163,7 @@ def run(
     # ------------------------------------------------------------------
     # 6. Charts
     # ------------------------------------------------------------------
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     if chart:
         with plt.rc_context(STYLE):
             figures = {
@@ -169,13 +171,13 @@ def run(
                 'opt_weights': _plot_weights(latest, opt_wgt[start:], weight_label(data)),
             }
             for name, fig in figures.items():
-                fig.savefig(RESULTS_DIR / f"chart_{name}_{date.today():%Y%m%d}.png", dpi=150)
+                fig.savefig(out_dir / f"chart_{name}_{date.today():%Y%m%d}.png", dpi=150)
                 plt.close(fig)
 
     # ------------------------------------------------------------------
     # 7. Excel export
     # ------------------------------------------------------------------
-    out_path = RESULTS_DIR / f"optimized_port_{date.today():%Y%m%d}.xlsx"
+    out_path = out_dir / f"optimized_port_{date.today():%Y%m%d}.xlsx"
     print(f"Writing {out_path} …")
 
     with pd.ExcelWriter(out_path, engine='xlsxwriter') as writer:

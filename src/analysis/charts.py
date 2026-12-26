@@ -15,6 +15,7 @@ weights name the month to hold them in and the last price date they are based on
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 import cvxpy as cp
 import numpy as np
@@ -311,6 +312,7 @@ def run(
     config: ModelConfig = DEFAULT_CONFIG,
     alloc_start: str | None = None,
     signal_start: str | None = None,
+    out_dir: Path = RESULTS_DIR,
 ) -> None:
     """
     alloc_start  : allocation chart start (default: 4 years before the last data year)
@@ -328,7 +330,7 @@ def run(
     signal_start = signal_start or str(asof.year - 2)
 
     print("Rendering charts …")
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
     with plt.rc_context(STYLE):
         figures = {
             'frontier':       plot_frontier(data['price'], portfolios_cost_lo),
@@ -339,7 +341,7 @@ def run(
             'latest_weights': plot_latest_weights(weights_ls, label),
         }
         for name, fig in figures.items():
-            out_path = RESULTS_DIR / f"chart_{name}_{date.today():%Y%m%d}.png"
+            out_path = out_dir / f"chart_{name}_{date.today():%Y%m%d}.png"
             fig.savefig(out_path, dpi=150)
             plt.close(fig)
             print(f"  {out_path}")

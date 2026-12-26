@@ -9,7 +9,8 @@ run.py — Run one or more analyses on a single data load
   python run.py main charts              several at once
   python run.py all                      everything
 
-Outputs are saved to results/ with the run date in the file name.
+Outputs are saved with the run date in the file name: to results/ for the Excel
+data, and to results/<source>/ for the others (e.g. results/yfinance/).
 """
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from src.analysis import charts, driving_forces, main_test, optimized_port, robustness
-from src.config import DEFAULT_CONFIG
+from src.config import DEFAULT_CONFIG, RESULTS_DIR
 from src.data_loader import load_all
 
 
@@ -36,16 +37,19 @@ SOURCE_CONFIGS = {
 }
 
 ANALYSES = {
-    'main':       lambda data, cfg, a: main_test.run(data, cfg, chart=not a.no_chart),
-    'robustness': lambda data, cfg, a: robustness.run(
-        data, cfg, n_samples=a.n_universe_samples, n_assets=a.n_sampled_assets, seed=a.seed),
-    'driving':    lambda data, cfg, a: driving_forces.run(data, cfg),
-    'optimized':  lambda data, cfg, a: optimized_port.run(
+    'main':       lambda data, cfg, a, out: main_test.run(
+        data, cfg, chart=not a.no_chart, out_dir=out),
+    'robustness': lambda data, cfg, a, out: robustness.run(
+        data, cfg, n_samples=a.n_universe_samples, n_assets=a.n_sampled_assets, seed=a.seed,
+        out_dir=out),
+    'driving':    lambda data, cfg, a, out: driving_forces.run(data, cfg, out_dir=out),
+    'optimized':  lambda data, cfg, a, out: optimized_port.run(
         data, cfg, h_period=a.h_period, to_cons=a.to_cons,
         start=a.start_date or ('2016' if a.source == 'excel' else None),
-        chart=not a.no_chart),
-    'charts':     lambda data, cfg, a: charts.run(
-        data, cfg, alloc_start=a.alloc_start, signal_start=a.signal_start),
+        chart=not a.no_chart, out_dir=out),
+    'charts':     lambda data, cfg, a, out: charts.run(
+        data, cfg, alloc_start=a.alloc_start, signal_start=a.signal_start,
+        out_dir=out),
 }
 
 
@@ -103,6 +107,9 @@ def main() -> None:
     if args.lag is not None:
         config = config.replace(lag=args.lag)
 
+    # The Excel results stay in results/, where generate_paper.py reads them
+    out_dir = RESULTS_DIR if args.source == 'excel' else RESULTS_DIR / args.source
+
     print("Loading data …")
     data = load_all(proxy=args.proxy, source=args.source,
                     av_api_key=args.av_api_key, eodhd_api_key=args.eodhd_api_key,
@@ -115,7 +122,7 @@ def main() -> None:
 
     for name in names:
         print(f"\n=== {name} ===")
-        ANALYSES[name](data, config, args)
+        ANALYSES[name](data, config, args, out_dir)
 
     print("\nDone.")
 

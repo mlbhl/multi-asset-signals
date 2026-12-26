@@ -21,7 +21,12 @@ from src.portfolio import generate_results, test_signal
 # ============================================================
 # Main
 # ============================================================
-def run(data: dict, config: ModelConfig = DEFAULT_CONFIG, chart: bool = True) -> None:
+def run(
+    data: dict,
+    config: ModelConfig = DEFAULT_CONFIG,
+    chart: bool = True,
+    out_dir: Path = RESULTS_DIR,
+) -> None:
     ret        = data['ret']
     price      = data['price']
     sevenfactor= data['sevenfactor']
@@ -136,15 +141,15 @@ def run(data: dict, config: ModelConfig = DEFAULT_CONFIG, chart: bool = True) ->
     # ------------------------------------------------------------------
     # 8. Charts (optional)
     # ------------------------------------------------------------------
+    out_dir.mkdir(parents=True, exist_ok=True)
     if chart:
         print("Rendering charts …")
-        _plot_main(picks_ls, picks_lo, RESULTS_DIR)
+        _plot_main(picks_ls, picks_lo, out_dir)
 
     # ------------------------------------------------------------------
     # 9. Excel export
     # ------------------------------------------------------------------
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = RESULTS_DIR / f"main_test_{date.today():%Y%m%d}.xlsx"
+    out_path = out_dir / f"main_test_{date.today():%Y%m%d}.xlsx"
     print(f"Writing {out_path} …")
 
     with pd.ExcelWriter(out_path, engine='xlsxwriter') as writer:

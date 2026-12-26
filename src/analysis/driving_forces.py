@@ -13,6 +13,7 @@ Output saved to: results/driving_forces_YYYYMMDD.xlsx
 from __future__ import annotations
 
 from datetime import date
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -101,7 +102,11 @@ def _test_macro_4state(
 # ============================================================
 # Main
 # ============================================================
-def run(data: dict, config: ModelConfig = DEFAULT_CONFIG) -> None:
+def run(
+    data: dict,
+    config: ModelConfig = DEFAULT_CONFIG,
+    out_dir: Path = RESULTS_DIR,
+) -> None:
     ret         = data['ret']
     mkt         = data['mkt']
     vol         = data['vol']
@@ -142,8 +147,8 @@ def run(data: dict, config: ModelConfig = DEFAULT_CONFIG) -> None:
     # ------------------------------------------------------------------
     # Excel export
     # ------------------------------------------------------------------
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = RESULTS_DIR / f"driving_forces_{date.today():%Y%m%d}.xlsx"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"driving_forces_{date.today():%Y%m%d}.xlsx"
     print(f"Writing {out_path} …")
 
     with pd.ExcelWriter(out_path, engine='xlsxwriter') as writer:

@@ -14,6 +14,7 @@ from __future__ import annotations
 import random
 from datetime import date
 from itertools import product
+from pathlib import Path
 
 import pandas as pd
 
@@ -276,6 +277,7 @@ def run(
     n_samples: int = 20,
     n_assets: int = 10,
     seed: int = 42,
+    out_dir: Path = RESULTS_DIR,
 ) -> None:
     ret         = data['ret']
     signal_ret  = data['signal_ret']
@@ -303,8 +305,8 @@ def run(
     # ------------------------------------------------------------------
     # Excel export
     # ------------------------------------------------------------------
-    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    out_path = RESULTS_DIR / f"robustness_{date.today():%Y%m%d}.xlsx"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"robustness_{date.today():%Y%m%d}.xlsx"
     print(f"Writing {out_path} …")
 
     with pd.ExcelWriter(out_path, engine='xlsxwriter') as writer:
