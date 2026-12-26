@@ -956,17 +956,17 @@ def generate_paper(results_dir: Path | None = None):
         "implied by the benchmark, so that without a signal the optimizer holds the benchmark."
     )
     _para(doc,
-        "The portfolio must be fully invested. Each asset weight is bounded between 4% and "
-        "12%, equities and bonds are each limited to 20–80% of the portfolio and alternatives "
+        "The portfolio must be fully invested. Each asset weight is bounded between 2% and "
+        "20%, equities and bonds are each limited to 20–80% of the portfolio and alternatives "
         "to 0–40%, and one-way turnover is capped at 10% per month."
     )
     _para(doc,
         "Net of transaction costs, the optimized portfolio outperforms the equal-weight "
         "benchmark over the full optimization sample, which starts in 1995. The gain was "
-        "about 2.0% per year before 2010 and has been about 0.8% per year since (t = 2.0). "
-        "The recent gain depends on leaving out reversal: with all five signals, it is close to "
-        "zero. As the signals were chosen with these results in view, it should be read as an "
-        "upper estimate."
+        "about 3.6% per year before 2010 and has been about 1.8% per year since (t = 2.3). "
+        "Most of the recent gain depends on leaving out reversal: with all five signals, it is "
+        "about 0.5% per year and not significant. As the signals and the weight limits were "
+        "chosen with these results in view, it should be read as an upper estimate."
     )
 
     # ===================================================================
@@ -1001,7 +1001,7 @@ def generate_paper(results_dir: Path | None = None):
     _para(doc,
         "Finally, we embed the combined signal in a constrained mean-variance optimization "
         "framework. The optimized portfolio outperforms the equal-weight benchmark over the "
-        "full optimization sample, but by less since 2010, and the recent gain depends on "
+        "full optimization sample, but by less since 2010, and most of the recent gain depends on "
         "leaving out reversal, a choice made with the results in view."
     )
     _para(doc,
