@@ -317,23 +317,26 @@ def _plot_expected_returns(
 ) -> plt.Figure:
     """Expected return of each asset and the part implied by the benchmark over
     time. The gap between the two is what the signals add or take away."""
-    fig, axs = plt.subplots(3, 5, figsize=(16, 9), sharex=True, sharey='row')
-    for ax, asset in zip(axs.flat, exp_ret):
-        ax.axhline(0, color=AXIS, linewidth=1)
-        ax.plot(implied.index, implied[asset], color=INK_2, linewidth=1.5)
-        ax.plot(exp_ret.index, exp_ret[asset], color=ASSET_COLORS[asset], linewidth=1.5)
-        ax.set_title(f'{ASSET_TITLES[asset]}  {exp_ret[asset].iloc[-1]:.1%}')
+    n_cols   = max(len(members) for members in ASSET_GROUPS.values())
+    fig, axs = plt.subplots(len(ASSET_GROUPS), n_cols, figsize=(3.2 * n_cols, 9),
+                            sharex=True, sharey='row')
+    for row, members in zip(axs, ASSET_GROUPS.values()):
+        for ax, asset in zip(row, members):
+            ax.axhline(0, color=AXIS, linewidth=1)
+            ax.plot(implied.index, implied[asset], color=INK_2, linewidth=1.5)
+            ax.plot(exp_ret.index, exp_ret[asset], color=ASSET_COLORS[asset], linewidth=1.5)
+            ax.set_title(f'{ASSET_TITLES[asset]}  {exp_ret[asset].iloc[-1]:.1%}')
+        for ax in row[len(members):]:
+            ax.set_visible(False)
     for ax in axs[:, 0]:
         percent_axis(ax)
     axs[0, 0].set_xlim(exp_ret.index[0], exp_ret.index[-1])
     axs[0, 0].xaxis.set_major_locator(mdates.AutoDateLocator(minticks=3, maxticks=6))
     axs[0, 0].xaxis.set_major_formatter(mdates.DateFormatter('%Y'))
 
-    # Hide unused panels; the panel above each one takes over its date labels
-    n_cols = axs.shape[1]
-    for i in range(len(exp_ret.columns), axs.size):
-        axs.flat[i].set_visible(False)
-        axs.flat[i - n_cols].tick_params(axis='x', labelbottom=True)
+    # The lowest panel of each column shows the dates
+    for column in axs.T:
+        [ax for ax in column if ax.get_visible()][-1].tick_params(axis='x', labelbottom=True)
 
     fig.suptitle(f'{title}: annual expected excess return (each row has its own scale). '
                  f'Beside each name: value {label}', x=0.01, ha='left')

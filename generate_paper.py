@@ -119,8 +119,8 @@ SIGNAL_NAMES = {
 }
 
 ASSET_NAMES = {
-    "VOO": "S&P 500", "QQQ": "NASDAQ 100", "IWM": "Russell 2000",
-    "EFA": "MSCI World ex USA", "EEM": "MSCI EM",
+    "VOO": "S&P 500", "QQQ": "NASDAQ 100",
+    "EFA": "MSCI World ex USA", "EEM": "MSCI EM", "EWY": "KOSPI (USD)",
     "VGIT": "US Tsy Mid", "VGLT": "US Tsy Long", "LQD": "US IG",
     "HYG": "US HY", "BNDX": "Glbl Bond",
     "GSG": "Commodities", "GLD": "Gold", "IYR": "REITs",
@@ -495,8 +495,8 @@ def generate_paper(results_dir: Path | None = None):
 
     _para(doc,
         "Our investment universe consists of 13 ETFs covering three broad asset classes: "
-        "global equities (5 ETFs: VOO, QQQ, IWM, EFA, EEM), global bonds (5 ETFs: VGIT, "
-        "VGLT, LQD, HYG, BNDX), and alternatives (3 ETFs: GSG, GLD, IYR). Monthly total "
+        "global equities (5 ETFs: VOO, QQQ, EFA, EEM, EWY), global bonds (5 ETFs: "
+        "VGIT, VGLT, LQD, HYG, BNDX), and alternatives (3 ETFs: GSG, GLD, IYR). Monthly total "
         "return data are sourced for the period January 1973 through January 2025, yielding "
         f"{n_samples} monthly observations spanning {n_years:.0f} years. Where ETF histories "
         "are insufficient, underlying index returns are used as proxies."
@@ -918,8 +918,8 @@ def generate_paper(results_dir: Path | None = None):
         "Using NBER recession dates, we classify months into four business cycle phases: "
         "peak, expansion, recession, and trough. Table 19 reveals that the combined signal "
         "generates significant alpha in peak, expansion, and recession phases, with the "
-        "strongest performance during recessions—consistent with the slow-moving capital "
-        "hypothesis (Mitchell, Pedersen, and Pulvino, 2007)."
+        "strongest performance at peaks and during recessions—the latter consistent with the "
+        "slow-moving capital hypothesis (Mitchell, Pedersen, and Pulvino, 2007)."
     )
 
     add_table_caption(doc, tbl_num, "Signal Alpha by Business Cycle Phase")
@@ -963,9 +963,9 @@ def generate_paper(results_dir: Path | None = None):
     _para(doc,
         "Net of transaction costs, the optimized portfolio outperforms the equal-weight "
         "benchmark over the full optimization sample, which starts in 1995. The gain was "
-        "about 3.6% per year before 2010 and has been about 1.8% per year since (t = 2.3). "
-        "Most of the recent gain depends on leaving out reversal: with all five signals, it is "
-        "about 0.5% per year and not significant. As the signals and the weight limits were "
+        "about 4.1% per year before 2010 and has been about 2.2% per year since (t = 2.7). "
+        "Much of the recent gain depends on leaving out reversal: with all five signals, it is "
+        "about 0.9% per year and not significant. As the signals and the weight limits were "
         "chosen with these results in view, it should be read as an upper estimate."
     )
 
@@ -983,8 +983,8 @@ def generate_paper(results_dir: Path | None = None):
     _para(doc,
         "Our main findings are as follows. First, momentum and the two trend signals generate "
         "economically and statistically significant abnormal returns in both long-short and "
-        "long-only specifications, while reversal and seasonality do so only in the long-only "
-        "specification. Second, the simple equal-weight combination of momentum, fast trend, "
+        "long-only specifications, while reversal does so only in the long-only specification "
+        "and seasonality in neither. Second, the simple equal-weight combination of momentum, fast trend, "
         "and slow trend outperforms the benchmark—achieving a "
         f"long-only Sharpe ratio of {comb_sharpe:.2f} versus the benchmark's "
         f"{bm_sharpe:.2f}, with a long-short seven-factor alpha of {comb_alpha * 100:.1f}% per "
@@ -1001,7 +1001,7 @@ def generate_paper(results_dir: Path | None = None):
     _para(doc,
         "Finally, we embed the combined signal in a constrained mean-variance optimization "
         "framework. The optimized portfolio outperforms the equal-weight benchmark over the "
-        "full optimization sample, but by less since 2010, and most of the recent gain depends on "
+        "full optimization sample, but by less since 2010, and much of the recent gain depends on "
         "leaving out reversal, a choice made with the results in view."
     )
     _para(doc,

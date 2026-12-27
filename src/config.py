@@ -16,19 +16,22 @@ RESULTS_DIR = ROOT_DIR / 'results'
 # Asset universe
 # ---------------------------------------------------------------------------
 ASSET_GROUPS = {
-    'Global Equity': ['VOO', 'QQQ', 'IWM', 'EFA', 'EEM'],
+    'Global Equity': ['VOO', 'QQQ', 'EFA', 'EEM', 'EWY'],
     'Global Bond':   ['VGIT', 'VGLT', 'LQD', 'HYG', 'BNDX'],
     'Alternatives':  ['GSG', 'GLD', 'IYR'],
 }
 ASSETS = [asset for members in ASSET_GROUPS.values() for asset in members]
 SP500_INDEX = '^GSPC'   # yfinance only: market index behind the betas in ridge.py
 
+# Excel only: assets quoted in local currency, and the column with its units per US dollar
+EXCEL_FX = {'EWY': 'KRW'}
+
 ASSET_TITLES = {
     'VOO':  'S&P 500',
     'QQQ':  'NASDAQ 100',
-    'IWM':  'Russell 2000',
     'EFA':  'MSCI EAFE',
     'EEM':  'MSCI EM',
+    'EWY':  'Korea',
     'VGIT': 'US Treasury-Mid',
     'VGLT': 'US Treasury-Long',
     'LQD':  'US IG',
@@ -106,9 +109,9 @@ DEFAULT_CONFIG = ModelConfig()
 ASSET_LIMITS = {
     'VOO':  (0.02, 0.20),
     'QQQ':  (0.02, 0.20),
-    'IWM':  (0.02, 0.20),
     'EFA':  (0.02, 0.20),
     'EEM':  (0.02, 0.20),
+    'EWY':  (0.02, 0.20),
     'VGIT': (0.02, 0.20),
     'VGLT': (0.02, 0.20),
     'LQD':  (0.02, 0.20),

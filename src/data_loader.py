@@ -29,7 +29,7 @@ from pandas.tseries.holiday import (
 )
 from pandas.tseries.offsets import CustomBusinessDay, MonthEnd
 
-from .config import DATA_DIR, ASSETS, SP500_INDEX
+from .config import DATA_DIR, ASSETS, EXCEL_FX, SP500_INDEX
 
 
 # ---------------------------------------------------------------------------
@@ -103,7 +103,7 @@ def load_asset_data(
 
     Returns
     -------
-    df       : monthly asset prices (BM frequency)
+    df       : monthly asset prices in US dollars (BM frequency)
     macro_df : monthly macro predictors
     raw      : full raw DataFrame (all columns, original frequency)
     """
@@ -115,6 +115,9 @@ def load_asset_data(
     raw = pd.read_excel(filepath, sheet_name='data', index_col='Date')
 
     df = raw[assets].resample('BM').last()
+    for asset, fx in EXCEL_FX.items():
+        if asset in df:
+            df[asset] /= raw[fx].resample('BM').last()
 
     macros = ['dp', 'tbl', 'lty', 'aaa', 'baa']
     macro_df = raw[macros].resample('BM').last()
