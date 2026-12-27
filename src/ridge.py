@@ -4,7 +4,7 @@ ridge.py — Ridge regression that predicts how the assets will rank next month.
 One set of coefficients is estimated for all assets, and re-estimated every month
 on all earlier months (Gu, Kelly & Xiu 2020 use the same design for stocks).
 
-X : 11 features per asset, known at the close of the signal day
+X : 12 features per asset, known at the close of the signal day
 Y : rank of the asset's next-month excess return / volatility
 
 Both are ranks across assets within a month, centred on 0 (about -0.5 to +0.5).
@@ -76,7 +76,7 @@ def build_features(
     raw: pd.DataFrame, signal_ret: pd.DataFrame, signal_days: pd.Series,
 ) -> dict[str, pd.DataFrame]:
     """
-    The 11 features by name (month x asset). A feature an asset does not have yet
+    The 12 features by name (month x asset). A feature an asset does not have yet
     is 0, the average rank; an asset without 24 months of returns is NaN.
 
     Parameters
@@ -111,8 +111,9 @@ def build_features(
         # Risk
         'vol_change':   on_signal_day(daily_ret.rolling(21).std() / daily_ret.rolling(252).std()),
         'beta':         _beta(daily_ret, market_ret, signal_days),
-        # Distance from the 52-week high (George & Hwang 2004)
+        # Distance from the 52-week high (George & Hwang 2004) and the 200-day average (Faber 2007)
         'high_52w':     on_signal_day(price / price.rolling(252).max() - 1) / vol,
+        'ma_200d':      on_signal_day(price / price.rolling(200).mean() - 1) / vol,
     }
     usable = vol.notna()
     return {name: _centred_rank(x, usable).fillna(0).where(usable) for name, x in features.items()}
