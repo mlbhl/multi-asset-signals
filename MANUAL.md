@@ -213,6 +213,23 @@ EWY가 1위인 데는 추세(+0.8)보다 `beta`(+1.6)의 몫이 더 큽니다. V
 
 점수로 바꿀 때는 이 값의 **순위만** 씁니다. 그래서 예측값의 차이가 작은 달에도 점수의 크기는 줄지 않습니다. 매달의 벌점과 계수는 결과 파일의 `ridge` 시트에 있습니다.
 
+### 4.4 참고: 벌점을 없애면? (ridgeless 회귀 시험)
+
+**ridgeless 회귀**는 벌점을 0에 한없이 가깝게 줄인 ridge입니다. 특성이 관측치보다 많으면 과거를 완벽하게 맞히는 계수가 무수히 많은데, 그중 제곱합이 가장 작은 것을 고릅니다. 특성을 아주 많이 늘리면 예측이 오히려 좋아질 수 있다는 연구(Kelly 외, 2024)가 있어 시험했습니다. 특성 12개를 무작위 사인·코사인으로 변환해 늘리고, 무작위 변환 20번의 예측을 평균했습니다. 나머지는 `ml-optimized`와 같습니다.
+
+| 모형 (yfinance, 2014-12~2026-11) | 초과수익 (연) | IR | 예측 IC |
+|---|---|---|---|
+| **현재 ridge (12개, 자동 벌점)** | **1.75%** | **0.50** | **0.091** |
+| 12개, 벌점 0 (= 보통의 회귀) | 1.07% | 0.31 | 0.071 |
+| ridgeless, 1,000개 | 0.11% | 0.04 | 0.013 |
+| ridgeless, 12,000개 (미리 정한 기본안) | 0.18% | 0.08 | −0.015 |
+| 무한히 늘리고 벌점 1,000 | 1.67% | 0.48 | 0.086 |
+| 무작위 점수 60개의 90% 범위 | −1.1 ~ +0.8% | −0.53 ~ +0.36 | |
+
+- **채택하지 않았습니다.** 1,000개 이상으로 늘린 ridgeless는 무작위 점수와 구분되지 않았습니다. 신호가 약한 자료를 완벽하게 맞히면 대부분 잡음을 외우게 되기 때문으로 보입니다.
+- **늘린 특성에 강한 벌점을 주면** 현재 모형과 비슷해질 뿐 넘지는 못했습니다. 특성을 복잡하게 만들어 얻은 이득은 없었습니다.
+- Kelly 외(2024)는 주식시장 하나의 매매 시점을 예측한 연구이므로, 이 결과가 그 연구를 반박하는 것은 아닙니다.
+
 ## 5. 계산 예: VOO, 2027년 1월 비중
 
 yfinance, 2026-12-24 종가 기준의 **잠정치**입니다. 두 모델 모두 연 변동성 14.7%, BM 내재수익률 13.3%에서 출발합니다.
@@ -287,9 +304,11 @@ Excel 결과는 `results/`에, yfinance 결과는 `results/yfinance/`에 저장�
 - George, T. J., & Hwang, C.-Y. (2004). The 52-week high and momentum investing. *Journal of Finance*, 59(5). (`high_52w`)
 - Grinold, R. C. (1994). Alpha is volatility times IC times score. *Journal of Portfolio Management*, 20(4). (시그널 부분)
 - Gu, S., Kelly, B., & Xiu, D. (2020). Empirical asset pricing via machine learning. *Review of Financial Studies*, 33(5). (자산 전체를 함께 학습하는 방식)
+- Hastie, T., Montanari, A., Rosset, S., & Tibshirani, R. J. (2022). Surprises in high-dimensional ridgeless least squares interpolation. *Annals of Statistics*, 50(2). (ridgeless 회귀)
 - Hoerl, A. E., & Kennard, R. W. (1970). Ridge regression: Biased estimation for nonorthogonal problems. *Technometrics*, 12(1). (ridge 회귀)
 - Jegadeesh, N. (1990). Evidence of predictable behavior of security returns. *Journal of Finance*, 45(3). (단기 반전)
 - Jegadeesh, N., & Titman, S. (1993). Returns to buying winners and selling losers. *Journal of Finance*, 48(1). (`mom`)
+- Kelly, B., Malamud, S., & Zhou, K. (2024). The virtue of complexity in return prediction. *Journal of Finance*, 79(1). (특성을 늘린 ridgeless 회귀)
 - Ledoit, O., & Wolf, M. (2004). Honey, I shrunk the sample covariance matrix. *Journal of Portfolio Management*, 30(4). (상관 축소)
 - Moskowitz, T. J., Ooi, Y. H., & Pedersen, L. H. (2012). Time series momentum. *Journal of Financial Economics*, 104(2). (`ftrd`, `strd`, 자산군의 1~12개월 추세)
 - Sharpe, W. F. (1964). Capital asset prices: A theory of market equilibrium under conditions of risk. *Journal of Finance*, 19(3). (CAPM)
