@@ -348,6 +348,7 @@ def generate_paper(results_dir: Path | None = None):
     lo_full = main["stats_lo_full"]
     ls_full = main["stats_ls_full"]
     ls_gfc = main["stats_ls_postgfc"]
+    lo_gfc = main["stats_lo_postgfc"]
     comb_ir = lo_full.loc["ir", "comb"]
     comb_alpha = ls_full.loc["alpha", "comb"]
     comb_alpha_t = ls_full.loc["alpha-t-stat", "comb"]
@@ -365,7 +366,8 @@ def generate_paper(results_dir: Path | None = None):
         f"sign of past returns. Momentum and the two trend signals are combined via "
         f"simple averaging following Timmermann (2006). The combined long-only strategy "
         f"achieves a Sharpe ratio of {comb_sharpe:.2f} versus {bm_sharpe:.2f} for the "
-        f"equal-weight benchmark, with an information ratio of {comb_ir:.2f}. "
+        f"benchmark of 50% equities, 30% bonds, and 20% alternatives, with an information "
+        f"ratio of {comb_ir:.2f}. "
         f"In long-short space, the combined signal delivers an annualized seven-factor alpha "
         f"of {comb_alpha * 100:.1f}% (t = {comb_alpha_t:.2f}), robust to Newey-West standard "
         f"errors. We conduct extensive robustness tests across parameter specifications, "
@@ -374,7 +376,7 @@ def generate_paper(results_dir: Path | None = None):
         f"high-volatility environments and recessionary periods, consistent with slow-moving "
         f"capital and delayed-overreaction theories. Finally, we demonstrate practical "
         f"applicability by embedding the combined signal into a constrained mean-variance "
-        f"optimization against an equal-weight benchmark."
+        f"optimization against the same benchmark."
     )
     _para(doc, abstract, first_indent=0)
 
@@ -588,22 +590,30 @@ def generate_paper(results_dir: Path | None = None):
     _heading(doc, "4.4 Performance Evaluation", level=2)
     _para(doc,
         "We evaluate portfolio performance using annualized return, volatility, Sharpe "
-        "ratio, maximum drawdown, and information ratio (relative to the equal-weight "
-        "benchmark). Statistical significance of mean returns is assessed via Newey-West "
+        "ratio, maximum drawdown, and information ratio (relative to the benchmark). "
+        "Statistical significance of mean returns is assessed via Newey-West "
         "(1987) t-statistics with 12 lags. Abnormal returns are estimated via a seven-"
         "factor regression (Fama-French five factors plus TERM and DEF) with HAC standard "
         "errors."
     )
 
+    _para(doc,
+        "The benchmark holds 50% equities, 30% bonds, and 20% alternatives. Within each group, "
+        "fixed weights approximate late-2026 market values. When an asset has no data yet, its "
+        "weight goes to the other assets of its group. Because the weights reflect recent market "
+        "values, the benchmark holds more of the markets that have since grown, which flatters "
+        "its past performance."
+    )
+
     _heading(doc, "4.5 Mean-Variance Optimization", level=2)
     _para(doc,
         "To demonstrate practical applicability, we embed the combined signal into a "
-        "constrained mean-variance optimization (MVO) framework, evaluated against an "
-        "equal-weight benchmark of the same assets. Expected returns are the sum of the "
+        "constrained mean-variance optimization (MVO) framework, evaluated against the "
+        "benchmark of Section 4.4. Expected returns are the sum of the "
         "returns implied by the benchmark (Black and Litterman, 1992) and a signal alpha "
         "(Grinold, 1994). The covariance matrix combines 24-month volatilities with 60-month "
-        "correlations shrunk toward their average (Ledoit and Wolf, 2004). We impose minimum "
-        "and maximum weights on each asset and asset group and a monthly turnover limit."
+        "correlations shrunk toward their average (Ledoit and Wolf, 2004). We limit the weight "
+        "of each asset and asset group and the monthly turnover."
     )
 
     # ===================================================================
@@ -716,9 +726,11 @@ def generate_paper(results_dir: Path | None = None):
                 f"The combined long-only strategy yields a Sharpe ratio of "
                 f"{lo_full.loc['sharpe', 'comb']:.2f}, an improvement of "
                 f"{(lo_full.loc['sharpe', 'comb'] - lo_full.loc['sharpe', 'bm']):.2f} "
-                f"over the equal-weight benchmark ({lo_full.loc['sharpe', 'bm']:.2f}). "
-                f"The information ratio of {lo_full.loc['ir', 'comb']:.2f} indicates "
-                f"economically meaningful active returns per unit of tracking error."
+                f"over the benchmark ({lo_full.loc['sharpe', 'bm']:.2f}). "
+                f"The information ratio is {lo_full.loc['ir', 'comb']:.2f} over the full "
+                f"sample and {lo_gfc.loc['ir', 'comb']:.2f} in the post-GFC sample, where the "
+                f"Sharpe ratios are {lo_gfc.loc['sharpe', 'comb']:.2f} for the strategy and "
+                f"{lo_gfc.loc['sharpe', 'bm']:.2f} for the benchmark."
             )
         tbl_num += 1
 
@@ -747,7 +759,7 @@ def generate_paper(results_dir: Path | None = None):
                          index_label="Factor")
     add_table_note(doc,
         "Same specification as Table 10, applied to long-only portfolios including the "
-        "equal-weight benchmark."
+        "benchmark."
     )
     tbl_num += 1
 
@@ -949,23 +961,22 @@ def generate_paper(results_dir: Path | None = None):
     _para(doc,
         "To bridge the gap between signal-level evidence and practical portfolio management, "
         "we embed the combined signal into a long-only mean-variance optimization (MVO) "
-        "framework. The benchmark is the equal-weight portfolio of the same assets. Each "
+        "framework. The benchmark is the one described in Section 4.4. Each "
         "month, we average the standardized ranks of the three combined signals (momentum, "
         "fast trend, and slow trend) into one score per asset. The signal alpha is an assumed monthly information coefficient of 0.05, equal "
         "across assets, times the asset's volatility and its score. It is added to the return "
         "implied by the benchmark, so that without a signal the optimizer holds the benchmark."
     )
     _para(doc,
-        "The portfolio must be fully invested. Each asset weight is bounded between 2% and "
-        "20%, equities and bonds are each limited to 20–80% of the portfolio and alternatives "
-        "to 0–40%, and one-way turnover is capped at 10% per month."
+        "The portfolio must be fully invested without short positions. Each asset weight is at most "
+        "20% (30% for the S&P 500), equities are limited to 20–80% of the portfolio, bonds to 10–80%, and "
+        "alternatives to 0–40%, and one-way turnover is capped at 10% per month."
     )
     _para(doc,
-        "Net of transaction costs, the optimized portfolio outperforms the equal-weight "
-        "benchmark over the full optimization sample, which starts in 1995. The gain was "
-        "about 4.1% per year before 2010 and has been about 2.2% per year since (t = 2.7). "
-        "Much of the recent gain depends on leaving out reversal: with all five signals, it is "
-        "about 0.9% per year and not significant. As the signals and the weight limits were "
+        "Net of transaction costs, the optimized portfolio outperforms the benchmark over the "
+        "full optimization sample, which starts in 1995. The gain was about 4.9% per year "
+        "before 2010 and has been about 2.3% per year since (t = 2.4). Much of the recent gain depends on leaving out reversal: with all five "
+        "signals, it is about 0.6% per year. As the signals, the weight limits, and the risk aversion were "
         "chosen with these results in view, it should be read as an upper estimate."
     )
 
@@ -1000,7 +1011,7 @@ def generate_paper(results_dir: Path | None = None):
     )
     _para(doc,
         "Finally, we embed the combined signal in a constrained mean-variance optimization "
-        "framework. The optimized portfolio outperforms the equal-weight benchmark over the "
+        "framework. The optimized portfolio outperforms the benchmark over the "
         "full optimization sample, but by less since 2010, and much of the recent gain depends on "
         "leaving out reversal, a choice made with the results in view."
     )

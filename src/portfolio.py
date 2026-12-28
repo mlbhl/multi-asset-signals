@@ -6,7 +6,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .config import ModelConfig, DEFAULT_CONFIG
+from .config import ASSET_GROUPS, BENCHMARK_WEIGHTS, DEFAULT_CONFIG, ModelConfig
 from .signals import (
     generate_signal,
     generate_cs_weight,
@@ -76,6 +76,28 @@ def generate_signals(ret: pd.DataFrame, config: ModelConfig) -> dict[str, pd.Dat
 
 
 # ---------------------------------------------------------------------------
+# Benchmark
+# ---------------------------------------------------------------------------
+def benchmark_weights(available: pd.DataFrame) -> pd.DataFrame:
+    """
+    Benchmark weights by month, from BENCHMARK_WEIGHTS.
+
+    The weight of an asset that is not available goes to the others of its group
+    in proportion to their weights, so each group keeps its total. If a whole
+    group is missing, the other groups are scaled up to 100%.
+
+    available : True for each month and asset the benchmark can hold
+    """
+    target  = pd.Series(BENCHMARK_WEIGHTS)
+    weights = pd.DataFrame(0.0, index=available.index, columns=available.columns)
+    for group in ASSET_GROUPS.values():
+        members = [asset for asset in available.columns if asset in group]
+        held    = available[members] * target[members]
+        weights[members] = held.div(held.sum(axis=1), axis=0) * target[group].sum()
+    return weights.div(weights.sum(axis=1), axis=0).fillna(0)
+
+
+# ---------------------------------------------------------------------------
 # Main results generator
 # ---------------------------------------------------------------------------
 def generate_results(
@@ -86,7 +108,7 @@ def generate_results(
 ) -> tuple:
     """
     Generate signals, weights, and portfolios for all five strategies plus
-    the combination of config.comb_signals and an equal-weight benchmark.
+    the combination of config.comb_signals and the benchmark.
 
     Parameters
     ----------
@@ -150,11 +172,8 @@ def generate_results(
     weights_ls['comb'] = comb_ls
     weights_lo['comb'] = comb_lo
 
-    # --- 4. Equal-weight benchmark (aligned to ftrd start) ---
-    bm_lo = signal_ret.loc[weights_lo['ftrd'].index].apply(
-        lambda row: row.where(row.isna(), 1 / row.notna().sum()).fillna(0), axis=1
-    )
-    weights_lo['bm'] = bm_lo
+    # --- 4. Benchmark (aligned to ftrd start) ---
+    weights_lo['bm'] = benchmark_weights(signal_ret.loc[weights_lo['ftrd'].index].notna())
 
     # --- 5. Portfolios ---
     need_ls = output in ('both', 'ls')

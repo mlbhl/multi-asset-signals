@@ -1,9 +1,9 @@
 """
 optimized_port.py — Section 6: Optimised Portfolio (MVO)
 
-Runs a constrained mean-variance optimisation against a single benchmark: the
-equal-weight portfolio of the assets it can hold that month. Both portfolios are
-measured after transaction costs.
+Runs a constrained mean-variance optimisation against the benchmark in
+src/config.py (BENCHMARK_WEIGHTS), made of the assets it can hold that month. Both
+portfolios are measured after transaction costs.
 
 Expected return = benchmark-implied return + IC * volatility * signal score
   - the implied return is what makes the benchmark optimal without a signal
@@ -40,11 +40,11 @@ from src.analysis.charts import (
     weight_label,
 )
 from src.config import (
-    ASSET_GROUPS, ASSET_LIMITS, ASSET_TITLES, DEFAULT_CONFIG, GROUP_LIMITS, ModelConfig,
-    RESULTS_DIR,
+    ASSET_GROUPS, ASSET_LIMITS, ASSET_TITLES, BENCHMARK_WEIGHTS, DEFAULT_CONFIG, GROUP_LIMITS,
+    ModelConfig, RESULTS_DIR,
 )
 from src.performance import summary_stats, rebase
-from src.portfolio import generate_portfolio, generate_signals
+from src.portfolio import benchmark_weights, generate_portfolio, generate_signals
 from src.optimizer import expected_returns, generate_opt_weight, risk_model
 from src.signals import generate_score
 
@@ -121,7 +121,7 @@ def run(
 
     held   = vols.notna()
     months = signal_ret.index[signal_ret.index >= vols.index[0]]
-    bm_wgt = held.div(held.sum(axis=1), axis=0).reindex(months, method='ffill')
+    bm_wgt = benchmark_weights(held).reindex(months, method='ffill')
 
     # ------------------------------------------------------------------
     # 2. Expected returns
@@ -272,7 +272,10 @@ def _plot_optimized(
                  columnspacing=1.2, handlelength=1.5)
 
     ax1.plot(port.index, port[name], color='#257de0', linewidth=2, label=title)
-    ax1.plot(port.index, port['bm'], color=INK_2, linewidth=2, label='Benchmark (equal weight)')
+    mix = '/'.join(f'{100 * sum(BENCHMARK_WEIGHTS[a] for a in members):.0f}'
+                   for members in ASSET_GROUPS.values())
+    ax1.plot(port.index, port['bm'], color=INK_2, linewidth=2,
+             label=f'Benchmark ({mix} equity/bonds/alternatives)')
     ax1.set_title(f'Cumulative excess return after costs, {port.index[0]:%Y-%m} = 1,000', pad=28)
     ax1.yaxis.set_major_formatter('{x:,.0f}')
     ax1.legend(ncol=2, **above)
@@ -325,7 +328,8 @@ def _plot_expected_returns(
             ax.axhline(0, color=AXIS, linewidth=1)
             ax.plot(implied.index, implied[asset], color=INK_2, linewidth=1.5)
             ax.plot(exp_ret.index, exp_ret[asset], color=ASSET_COLORS[asset], linewidth=1.5)
-            ax.set_title(f'{ASSET_TITLES[asset]}  {exp_ret[asset].iloc[-1]:.1%}')
+            ax.set_title(f'{ASSET_TITLES[asset]}  {exp_ret[asset].iloc[-1]:.1%} '
+                         f'({implied[asset].iloc[-1]:.1%})')
         for ax in row[len(members):]:
             ax.set_visible(False)
     for ax in axs[:, 0]:
@@ -339,7 +343,8 @@ def _plot_expected_returns(
         [ax for ax in column if ax.get_visible()][-1].tick_params(axis='x', labelbottom=True)
 
     fig.suptitle(f'{title}: annual expected excess return (each row has its own scale). '
-                 f'Beside each name: value {label}', x=0.01, ha='left')
+                 f'Beside each name: value {label}, benchmark-implied in parentheses',
+                 x=0.01, ha='left')
     handles  = [Line2D([], [], color=c, label=g) for g, c in GROUP_COLORS.items()]
     handles += [Line2D([], [], color=INK_2, label='Implied by the benchmark (no signal)')]
     fig.legend(handles=handles, loc='lower right', bbox_to_anchor=(0.99, 0.12))

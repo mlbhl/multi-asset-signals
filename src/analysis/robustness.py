@@ -20,7 +20,7 @@ import pandas as pd
 
 from src.config import DEFAULT_CONFIG, ASSETS, ModelConfig, RESULTS_DIR
 from src.performance import summary_stats
-from src.portfolio import generate_portfolio, generate_results
+from src.portfolio import benchmark_weights, generate_portfolio, generate_results
 from src.signals import (
     fill_missing_weight, generate_cs_weight, generate_signal, generate_ts_weight,
 )
@@ -103,11 +103,7 @@ def _test_spec_individual(
 
             pf, _, _ = generate_portfolio(ret, lo_wgt, tcost=0.0)
 
-            # Equal-weight benchmark
-            bm_wgt = signal_ret.loc[lo_wgt.index].apply(
-                lambda row: row.where(row.isna(), 1 / row.notna().sum()).fillna(0),
-                axis=1,
-            )
+            bm_wgt      = benchmark_weights(signal_ret.loc[lo_wgt.index].notna())
             bm_pf, _, _ = generate_portfolio(ret, bm_wgt, tcost=0.0)
 
             stat = _stats(pf, bm_pf, sevenfactor, STAT_ROWS)

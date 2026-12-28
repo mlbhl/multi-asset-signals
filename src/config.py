@@ -43,6 +43,28 @@ ASSET_TITLES = {
 }
 
 # ---------------------------------------------------------------------------
+# Benchmark: 50% equity, 30% bonds, 20% alternatives. Within each group the weights
+# approximate late-2026 market values, rounded, with at least 2% in each asset. QQQ
+# stands in for part of the US market value and GSG has no market value of its own.
+# Months without some of the assets: see portfolio.benchmark_weights().
+# ---------------------------------------------------------------------------
+BENCHMARK_WEIGHTS = {
+    'VOO':  0.20,
+    'QQQ':  0.12,
+    'EFA':  0.12,
+    'EEM':  0.04,
+    'EWY':  0.02,
+    'VGIT': 0.05,
+    'VGLT': 0.03,
+    'LQD':  0.06,
+    'HYG':  0.02,
+    'BNDX': 0.14,
+    'GSG':  0.04,
+    'GLD':  0.08,
+    'IYR':  0.08,
+}
+
+# ---------------------------------------------------------------------------
 # Default model parameters
 # ---------------------------------------------------------------------------
 @dataclass
@@ -94,7 +116,7 @@ class ModelConfig:
 
     # --- Optimiser ---
     ic:    float = 0.05  # Assumed monthly IC of the combined signal score (Grinold 1994)
-    gamma: float = 5.0   # Risk aversion; also sets the benchmark's implied return
+    gamma: float = 3.0   # Risk aversion; also sets the benchmark's implied return
 
     def replace(self, **kwargs) -> 'ModelConfig':
         """Return a new ModelConfig with selected fields overridden."""
@@ -107,24 +129,24 @@ DEFAULT_CONFIG = ModelConfig()
 # Optimiser limits: (min, max) portfolio weight
 # ---------------------------------------------------------------------------
 ASSET_LIMITS = {
-    'VOO':  (0.02, 0.20),
-    'QQQ':  (0.02, 0.20),
-    'EFA':  (0.02, 0.20),
-    'EEM':  (0.02, 0.20),
-    'EWY':  (0.02, 0.20),
-    'VGIT': (0.02, 0.20),
-    'VGLT': (0.02, 0.20),
-    'LQD':  (0.02, 0.20),
-    'HYG':  (0.02, 0.20),
-    'BNDX': (0.02, 0.20),
-    'GSG':  (0.02, 0.20),
-    'GLD':  (0.02, 0.20),
-    'IYR':  (0.02, 0.20),
+    'VOO':  (0.00, 0.30),
+    'QQQ':  (0.00, 0.20),
+    'EFA':  (0.00, 0.20),
+    'EEM':  (0.00, 0.20),
+    'EWY':  (0.00, 0.20),
+    'VGIT': (0.00, 0.20),
+    'VGLT': (0.00, 0.20),
+    'LQD':  (0.00, 0.20),
+    'HYG':  (0.00, 0.20),
+    'BNDX': (0.00, 0.20),
+    'GSG':  (0.00, 0.20),
+    'GLD':  (0.00, 0.20),
+    'IYR':  (0.00, 0.20),
 }
 
 # Total weight of each group; (0.00, 1.00) means no group limit
 GROUP_LIMITS = {
     'Global Equity': (0.20, 0.80),
-    'Global Bond':   (0.20, 0.80),
+    'Global Bond':   (0.10, 0.80),
     'Alternatives':  (0.00, 0.40),
 }
