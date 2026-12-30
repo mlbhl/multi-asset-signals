@@ -78,6 +78,32 @@ def risk_model(
 
 
 # ---------------------------------------------------------------------------
+# Bet size
+# ---------------------------------------------------------------------------
+def bet_size(ret: pd.DataFrame, min_assets: int = 10) -> pd.Series:
+    """
+    Multiplier on the signal alpha: below 1 after months rougher than usual, above
+    1 after calmer ones, between 0.5 and 2.
+
+    The 24-month volatilities behind the alpha and the risk react late. If actual
+    volatility is m times the estimate, the alpha grows by m and the variance by
+    m squared, so the best bet is 1/m of the original one.
+
+    Dispersion is the stdev across assets of (monthly return / own 24-month
+    volatility). The multiplier is its average so far divided by its average over
+    the last 6 months.
+
+    ret        : monthly return DataFrame
+    min_assets : leave out months with fewer assets, whose dispersion is unreliable
+    """
+    scaled     = ret / ret.rolling(24).std()
+    dispersion = scaled.std(axis=1).where(scaled.notna().sum(axis=1) >= min_assets)
+    recent     = dispersion.rolling(6).mean()
+    usual      = recent.expanding(12).mean()
+    return (usual / recent).clip(0.5, 2).fillna(1).rename('bet_size')
+
+
+# ---------------------------------------------------------------------------
 # Expected returns
 # ---------------------------------------------------------------------------
 def expected_returns(
@@ -87,6 +113,7 @@ def expected_returns(
     bm: pd.DataFrame,
     ic: float,
     gamma: float,
+    size: Optional[pd.Series] = None,
 ) -> pd.DataFrame:
     """
     Annual expected excess returns: benchmark-implied return + signal alpha.
@@ -104,11 +131,15 @@ def expected_returns(
     bm    : benchmark weights by date
     ic    : information coefficient of the score for the next month's return
     gamma : risk aversion used in the optimisation
+    size  : multiplier on the alpha by month, from bet_size() (default: 1). The
+            implied return needs none: it scales with the variance, like the risk
     """
     implied = pd.DataFrame(
         {t: 2 * gamma * covs.loc[t].mul(bm.loc[t], axis=1).sum(axis=1) for t in vols.index}
     ).T
     alpha = ic * np.sqrt(12) * vols * score.loc[vols.index]   # monthly IC -> annual
+    if size is not None:
+        alpha = alpha.mul(size.loc[vols.index], axis=0)
     return implied + alpha
 
 

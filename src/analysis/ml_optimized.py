@@ -2,9 +2,10 @@
 ml_optimized.py — Optimised portfolio on ridge regression forecasts (yfinance only)
 
 Same risk model, expected return formula, limits, turnover cap, costs and
-benchmark as optimized_port.py. Only the score differs: instead of averaging three
+benchmark as optimized_port.py. The score differs: instead of averaging three
 signals, a ridge regression predicts how the assets will rank next month (see
-src/ridge.py), and the ranks of its forecasts are the score.
+src/ridge.py), and the ranks of its forecasts are the score. The bet size is not
+adjusted, because that did not lift this version above optimized_port.py.
 
 Output saved to: results/yfinance/ml_optimized_port_YYYYMMDD.xlsx   sheet 'ridge' has the
                                                        penalty and coefficients by month
@@ -47,6 +48,7 @@ def run(
         data, config, h_period=h_period, to_cons=to_cons, start=start, chart=chart,
         out_dir=out_dir,
         signals=[forecast],
+        size_bets=False,
         name='ml_optimized',
         tag='' if alpha is None else f'_alpha{alpha:g}',
         title='ML-optimised',

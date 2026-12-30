@@ -5,10 +5,11 @@ Runs a constrained mean-variance optimisation against the benchmark in
 src/config.py (BENCHMARK_WEIGHTS), made of the assets it can hold that month. Both
 portfolios are measured after transaction costs.
 
-Expected return = benchmark-implied return + IC * volatility * signal score
+Expected return = benchmark-implied return + bet size * IC * volatility * signal score
   - the implied return is what makes the benchmark optimal without a signal
   - the score averages the signals' standardised ranks
   - the IC is one assumed value for all assets and months (ModelConfig.ic)
+  - the bet size is lower after rough months and higher after calm ones (optimizer.bet_size)
 Risk = 24-month volatilities and 60-month correlations shrunk toward their average
 
 An asset can be held once it has the 60 months of returns the risk model needs.
@@ -16,7 +17,7 @@ An asset can be held once it has the 60 months of returns the risk model needs.
 The minimum and maximum weight of each asset and asset group are set in
 src/config.py (ASSET_LIMITS, GROUP_LIMITS).
 
-ml_optimized.py runs the same optimisation on a different score.
+ml_optimized.py runs the same optimisation on a different score, without the bet size.
 
 Output saved to: results/optimized_port_YYYYMMDD.xlsx
                  results/chart_opt_YYYYMMDD.png          performance and weights
@@ -45,7 +46,7 @@ from src.config import (
 )
 from src.performance import summary_stats, rebase
 from src.portfolio import benchmark_weights, generate_portfolio, generate_signals
-from src.optimizer import expected_returns, generate_opt_weight, risk_model
+from src.optimizer import bet_size, expected_returns, generate_opt_weight, risk_model
 from src.signals import generate_score
 
 
@@ -94,6 +95,7 @@ def run(
     chart: bool = True,
     out_dir: Path = RESULTS_DIR,
     signals: list[pd.DataFrame] | None = None,
+    size_bets: bool = True,
     name: str = 'optimized',
     tag: str = '',
     title: str = 'Optimised',
@@ -104,6 +106,7 @@ def run(
     to_cons   : max one-way monthly turnover (%)
     start     : first year of the charts and statistics (default: first optimised month)
     signals   : signals behind the score (default: config.comb_signals)
+    size_bets : scale the signal part of the expected returns by bet_size()
     name, tag : portfolio name in the output, and an addition to the file names
     title     : portfolio name in the charts
     extra_sheets : more tables for the workbook
@@ -131,7 +134,8 @@ def run(
         by_name = generate_signals(signal_ret, config)
         signals = [by_name[s] for s in config.comb_signals]
     score   = generate_score(signals, held)
-    exp_ret = expected_returns(score, vols, covs, bm_wgt, config.ic, config.gamma)
+    size    = bet_size(signal_ret) if size_bets else None
+    exp_ret = expected_returns(score, vols, covs, bm_wgt, config.ic, config.gamma, size)
     exp_ret = exp_ret.reindex(months, method='ffill')
 
     # ------------------------------------------------------------------
@@ -207,6 +211,8 @@ def run(
         latest.to_excel(writer,  sheet_name='latest_weights')
         opt_wgt.to_excel(writer, sheet_name='weights_hist')
         port.to_excel(writer,    sheet_name='index')
+        if size is not None:
+            size.loc[opt_wgt.index].to_excel(writer, sheet_name='bet_size')
         for sheet, table in (extra_sheets or {}).items():
             table.to_excel(writer, sheet_name=sheet)
 
