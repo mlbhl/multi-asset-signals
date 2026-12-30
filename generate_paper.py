@@ -611,9 +611,24 @@ def generate_paper(results_dir: Path | None = None):
         "constrained mean-variance optimization (MVO) framework, evaluated against the "
         "benchmark of Section 4.4. Expected returns are the sum of the "
         "returns implied by the benchmark (Black and Litterman, 1992) and a signal alpha "
-        "(Grinold, 1994). The covariance matrix combines 24-month volatilities with 60-month "
-        "correlations shrunk toward their average (Ledoit and Wolf, 2004). We limit the weight "
-        "of each asset and asset group and the monthly turnover."
+        "(Grinold, 1994) scaled by a bet size multiplier. The covariance matrix combines "
+        "24-month volatilities with 60-month correlations shrunk toward their average (Ledoit "
+        "and Wolf, 2004). We limit the weight of each asset and asset group and the monthly "
+        "turnover."
+    )
+    _para(doc,
+        "The multiplier corrects for 24-month volatilities reacting slowly when markets become "
+        "rougher or calmer. If actual volatility is m times the estimate, the alpha rises by a "
+        "factor of m but the variance by m squared, so the best bet is 1/m of the original one. "
+        "We measure m by the dispersion of returns: the standard deviation across assets of "
+        "each asset's monthly return divided by its 24-month volatility, in months with at "
+        "least ten assets. The recent level is the average dispersion of the last six months, "
+        "and the usual level is the average of all recent levels so far. The multiplier is the "
+        "usual level divided by the recent one, kept between 0.5 and 2, and uses only data "
+        "available at the time. It applies to the signal alpha but not to the implied return, "
+        "which grows with the variance and so needs no correction. The approach is close to the "
+        "volatility-managed portfolios of Moreira and Muir (2017), whose out-of-sample gains "
+        "are disputed (Cederburg et al., 2020)."
     )
 
     # ===================================================================
@@ -963,9 +978,11 @@ def generate_paper(results_dir: Path | None = None):
         "we embed the combined signal into a long-only mean-variance optimization (MVO) "
         "framework. The benchmark is the one described in Section 4.4. Each "
         "month, we average the standardized ranks of the three combined signals (momentum, "
-        "fast trend, and slow trend) into one score per asset. The signal alpha is an assumed monthly information coefficient of 0.05, equal "
-        "across assets, times the asset's volatility and its score. It is added to the return "
-        "implied by the benchmark, so that without a signal the optimizer holds the benchmark."
+        "fast trend, and slow trend) into one score per asset. The signal alpha is an assumed "
+        "monthly information coefficient of 0.05, equal across assets, times the asset's "
+        "volatility, its score, and the bet size multiplier of Section 4.5. It is added to the "
+        "return implied by the benchmark, so that without a signal the optimizer holds the "
+        "benchmark."
     )
     _para(doc,
         "The portfolio must be fully invested without short positions. Each asset weight is at most "
@@ -974,10 +991,12 @@ def generate_paper(results_dir: Path | None = None):
     )
     _para(doc,
         "Net of transaction costs, the optimized portfolio outperforms the benchmark over the "
-        "full optimization sample, which starts in 1995. The gain was about 4.9% per year "
-        "before 2010 and has been about 2.3% per year since (t = 2.4). Much of the recent gain depends on leaving out reversal: with all five "
-        "signals, it is about 0.6% per year. As the signals, the weight limits, and the risk aversion were "
-        "chosen with these results in view, it should be read as an upper estimate."
+        "full optimization sample, which starts in 1995. The gain was about 5.1% per year "
+        "before 2010 and has been about 2.6% per year since (t = 2.5). Without the bet size "
+        "multiplier, it would have been about 4.9% and 2.3%. Much of the recent gain depends on "
+        "leaving out reversal: with all five signals, it is about 0.7% per year. As the signals, "
+        "the weight limits, the risk aversion, and the bet size rule were chosen with these "
+        "results in view, it should be read as an upper estimate."
     )
 
     # ===================================================================
@@ -1031,6 +1050,7 @@ def generate_paper(results_dir: Path | None = None):
     references = [
         "Asness, C. S., Moskowitz, T. J., & Pedersen, L. H. (2013). Value and momentum everywhere. Journal of Finance, 68(3), 929–985.",
         "Black, F., & Litterman, R. (1992). Global portfolio optimization. Financial Analysts Journal, 48(5), 28–43.",
+        "Cederburg, S., O'Doherty, M. S., Wang, F., & Yan, X. (2020). On the performance of volatility-managed portfolios. Journal of Financial Economics, 138(1), 95–117.",
         "Chordia, T., & Shivakumar, L. (2002). Momentum, business cycle, and time-varying expected returns. Journal of Finance, 57(2), 985–1019.",
         "Daniel, K., Hirshleifer, D., & Subrahmanyam, A. (1998). Investor psychology and security market under- and overreactions. Journal of Finance, 53(6), 1839–1885.",
         "De Bondt, W. F., & Thaler, R. (1985). Does the stock market overreact? Journal of Finance, 40(3), 793–805.",
@@ -1050,6 +1070,7 @@ def generate_paper(results_dir: Path | None = None):
         "Keloharju, M., Linnainmaa, J. T., & Nyberg, P. (2016). Return seasonalities. Journal of Finance, 71(4), 1557–1590.",
         "Ledoit, O., & Wolf, M. (2004). Honey, I shrunk the sample covariance matrix. Journal of Portfolio Management, 30(4), 110–119.",
         "Mitchell, M., Pedersen, L. H., & Pulvino, T. (2007). Slow moving capital. American Economic Review, 97(2), 215–220.",
+        "Moreira, A., & Muir, T. (2017). Volatility-managed portfolios. Journal of Finance, 72(4), 1611–1644.",
         "Moskowitz, T. J., Ooi, Y. H., & Pedersen, L. H. (2012). Time series momentum. Journal of Financial Economics, 104(2), 228–250.",
         "Newey, W. K., & West, K. D. (1987). A simple, positive semi-definite, heteroskedasticity and autocorrelation consistent covariance matrix. Econometrica, 55(3), 703–708.",
         "Rouwenhorst, K. G. (1998). International momentum strategies. Journal of Finance, 53(1), 267–284.",
