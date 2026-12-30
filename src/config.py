@@ -9,7 +9,6 @@ from pathlib import Path
 # Paths
 # ---------------------------------------------------------------------------
 ROOT_DIR    = Path(__file__).parent.parent
-DATA_DIR    = ROOT_DIR / 'data'
 RESULTS_DIR = ROOT_DIR / 'results'
 
 # ---------------------------------------------------------------------------
@@ -22,9 +21,6 @@ ASSET_GROUPS = {
 }
 ASSETS = [asset for members in ASSET_GROUPS.values() for asset in members]
 SP500_INDEX = '^GSPC'   # yfinance only: market index behind the betas in ridge.py
-
-# Excel only: assets quoted in local currency, and the column with its units per US dollar
-EXCEL_FX = {'EWY': 'KRW'}
 
 ASSET_TITLES = {
     'VOO':  'S&P 500',
@@ -97,8 +93,8 @@ class ModelConfig:
     # --- Minimum breadth ---
     # A signal trades only in months when at least this many assets have it
     # (0 = no minimum). 'comb' averages whichever signals trade that month.
-    # The optimiser likewise starts once this many assets have a full risk
-    # history (0 = all of them).
+    # The optimiser likewise starts once this many assets have the returns its
+    # risk model needs (0 = all of them).
     min_signal_assets: int = 0
 
     # --- Missing signals (long-only) ---

@@ -8,7 +8,7 @@ Tests:
        — 4-state regression (peak / expansion / recession / trough)
        — trough vs. non-trough
 
-Output saved to: results/driving_forces_YYYYMMDD.xlsx
+Output saved to: results/<source>/driving_forces_YYYYMMDD.xlsx
 """
 from __future__ import annotations
 

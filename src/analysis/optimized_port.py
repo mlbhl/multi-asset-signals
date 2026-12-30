@@ -10,18 +10,20 @@ Expected return = benchmark-implied return + bet size * IC * volatility * signal
   - the score averages the signals' standardised ranks
   - the IC is one assumed value for all assets and months (ModelConfig.ic)
   - the bet size is lower after rough months and higher after calm ones (optimizer.bet_size)
-Risk = 24-month volatilities and 60-month correlations shrunk toward their average
+Risk = volatilities and halved correlations from daily returns, the recent ones weighted more
 
-An asset can be held once it has the 60 months of returns the risk model needs.
+An asset can be held once it has the 12 months of returns the risk model needs.
 
 The minimum and maximum weight of each asset and asset group are set in
 src/config.py (ASSET_LIMITS, GROUP_LIMITS).
 
 ml_optimized.py runs the same optimisation on a different score, without the bet size.
 
-Output saved to: results/optimized_port_YYYYMMDD.xlsx
-                 results/chart_opt_YYYYMMDD.png          performance and weights
-                 results/chart_opt_exp_ret_YYYYMMDD.png  expected return history
+Needs daily prices, so it runs on the yfinance data only.
+
+Output saved to: results/yfinance/optimized_port_YYYYMMDD.xlsx
+                 results/yfinance/chart_opt_YYYYMMDD.png          performance and weights
+                 results/yfinance/chart_opt_exp_ret_YYYYMMDD.png  expected return history
 """
 from __future__ import annotations
 
@@ -93,7 +95,7 @@ def run(
     to_cons: float = 10.0,
     start: str | None = None,
     chart: bool = True,
-    out_dir: Path = RESULTS_DIR,
+    out_dir: Path = RESULTS_DIR / 'yfinance',
     signals: list[pd.DataFrame] | None = None,
     size_bets: bool = True,
     name: str = 'optimized',
@@ -120,7 +122,8 @@ def run(
     # 1. Risk model and benchmark
     # ------------------------------------------------------------------
     print("Estimating risk model …")
-    vols, corrs, covs = risk_model(signal_ret, min_assets=config.min_signal_assets)
+    vols, corrs, covs = risk_model(data['raw'], data['signal_days'], signal_ret,
+                                   min_assets=config.min_signal_assets)
 
     held   = vols.notna()
     months = signal_ret.index[signal_ret.index >= vols.index[0]]
@@ -137,6 +140,8 @@ def run(
     size    = bet_size(signal_ret) if size_bets else None
     exp_ret = expected_returns(score, vols, covs, bm_wgt, config.ic, config.gamma, size)
     exp_ret = exp_ret.reindex(months, method='ffill')
+    implied = expected_returns(score, vols, covs, bm_wgt, 0, config.gamma)   # IC = 0: no signal
+    implied = implied.reindex(months, method='ffill')
 
     # ------------------------------------------------------------------
     # 3. Optimisation
@@ -185,8 +190,6 @@ def run(
     # ------------------------------------------------------------------
     out_dir.mkdir(parents=True, exist_ok=True)
     if chart:
-        implied = expected_returns(score, vols, covs, bm_wgt, 0, config.gamma)   # IC = 0: no signal
-        implied = implied.reindex(months, method='ffill')
         label   = weight_label(data)
         prefix  = name.replace('optimized', 'opt')
         with plt.rc_context(STYLE):

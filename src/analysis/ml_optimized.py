@@ -1,5 +1,5 @@
 """
-ml_optimized.py — Optimised portfolio on ridge regression forecasts (yfinance only)
+ml_optimized.py — Optimised portfolio on ridge regression forecasts
 
 Same risk model, expected return formula, limits, turnover cap, costs and
 benchmark as optimized_port.py. The score differs: instead of averaging three

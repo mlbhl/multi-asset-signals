@@ -7,7 +7,7 @@ Tests:
   4.3  Subsamples            (decade-level sub-periods)
   4.4  Transaction costs     (varying one-way cost)
 
-Output saved to: results/robustness_YYYYMMDD.xlsx
+Output saved to: results/<source>/robustness_YYYYMMDD.xlsx
 """
 from __future__ import annotations
 

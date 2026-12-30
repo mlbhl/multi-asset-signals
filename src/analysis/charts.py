@@ -1,7 +1,7 @@
 """
 charts.py — Signal portfolio charts
 
-Charts (saved to results/chart_<name>_YYYYMMDD.png):
+Charts (saved to results/<source>/chart_<name>_YYYYMMDD.png):
   frontier  ex-post efficient frontier vs. assets and long-only strategies
   comb      the combined portfolio and its signals: cumulative returns, latest
             weights, and long-only allocation by asset group over time

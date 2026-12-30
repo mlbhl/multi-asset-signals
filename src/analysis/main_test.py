@@ -2,7 +2,7 @@
 main_test.py — Section 3: Main Results
 
 Generates signal-based portfolios and performance statistics.
-Output saved to: results/main_test_YYYYMMDD.xlsx
+Output saved to: results/<source>/main_test_YYYYMMDD.xlsx
 """
 from __future__ import annotations
 

@@ -11,47 +11,52 @@ import cvxpy as cp
 
 
 # ---------------------------------------------------------------------------
-# Risk model
+# Risk model (Pedersen, Babu & Levine 2021, "Enhanced Portfolio Optimization")
 # ---------------------------------------------------------------------------
-def _shrink_corr(ret: np.ndarray) -> np.ndarray:
+MIN_MONTHS  = 12    # months of returns an asset needs
+VOL_COM     = 60    # average age in days of the returns behind the volatilities
+CORR_COM    = 150   # the same for the correlations
+CORR_DAYS   = 3     # correlations use returns over this many days
+CORR_SHRINK = 0.5   # share of each correlation taken away
+
+
+def _ew_cov(ret: np.ndarray, com: float) -> np.ndarray:
     """
-    Correlation matrix shrunk toward the average correlation (Ledoit & Wolf 2004,
-    "Honey, I Shrunk the Sample Covariance Matrix"). The shrinkage intensity is
-    estimated from the same returns.
+    Covariance that weights recent returns more. The weight falls by the factor
+    com / (1 + com) with each day back, so the returns are `com` days old on average.
 
-    ret : returns without missing values (month x asset)
+    ret : returns without missing values (day x asset)
     """
-    x    = (ret - ret.mean(axis=0)) / ret.std(axis=0)
-    t, n = x.shape
-    corr = x.T @ x / t
-
-    avg    = (corr.sum() - n) / (n * (n - 1))
-    target = np.full((n, n), avg)
-    np.fill_diagonal(target, 1)
-
-    # Sampling variance of the correlations, and its covariance with the target
-    var = (x ** 2).T @ (x ** 2) / t - corr ** 2
-    cov = (x ** 3).T @ x / t - corr
-    np.fill_diagonal(cov, 0)
-    error = var.sum() - (np.trace(var) + avg * cov.sum())
-
-    intensity = np.clip(error / ((corr - target) ** 2).sum() / t, 0, 1)
-    return (1 - intensity) * corr + intensity * target
+    weights = (com / (1 + com)) ** np.arange(len(ret))[::-1]
+    weights = weights / weights.sum()
+    scaled  = np.sqrt(weights)[:, None] * (ret - weights @ ret)
+    return scaled.T @ scaled
 
 
 def risk_model(
+    raw: pd.DataFrame,
+    signal_days: pd.Series,
     ret: pd.DataFrame,
     min_assets: int = 0,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
-    Estimate volatilities (24 months), shrunk correlations (60 months), and
-    covariances each month.
+    Estimate volatilities, shrunk correlations and covariances each month from the
+    daily returns up to that month's signal day.
+
+    Correlations come from overlapping 3-day returns, because markets that close at
+    different hours look less correlated from day to day than they are. They are then
+    halved: the smallest risks the optimiser finds are mostly estimation error.
+
+    The self-driving project uses the same estimates (portfolio_construction/cma.py).
 
     Parameters
     ----------
-    ret       : monthly return DataFrame
-    min_assets: keep only months where at least this many assets have 60 months
-                of returns (0 = all assets); the other assets are NaN that month
+    raw         : daily prices, with a column for each asset in ret
+    signal_days : signal day of each month
+    ret         : monthly returns between signal days, which show how long each asset
+                  has traded
+    min_assets  : keep only months where at least this many assets have 12 months of
+                  returns (0 = all assets); the other assets are NaN that month
 
     Returns
     -------
@@ -59,22 +64,36 @@ def risk_model(
     corr_shrunk: shrunk correlation DataFrame     (MultiIndex: date × asset)
     cov_shrunk : shrunk covariance DataFrame      (MultiIndex: date × asset)
     """
-    usable = ret.notna().rolling(60).sum() == 60
+    if raw.index.to_series().diff().median() > pd.Timedelta(days=5):
+        raise ValueError('The risk model needs daily prices, but this data source is monthly')
+
+    daily  = raw[ret.columns].ffill().pct_change()
+    usable = ret.notna().rolling(MIN_MONTHS).sum() == MIN_MONTHS
     dates  = usable.index[usable.sum(axis=1) >= (min_assets or ret.shape[1])]
+    starts = signal_days.shift(1)   # each monthly return starts on the signal day before
 
-    vols = (ret.rolling(24).std() * np.sqrt(12)).where(usable).loc[dates]
-
-    corr_shrunk, cov_shrunk = {}, {}
+    vols, corr_shrunk, cov_shrunk = {}, {}, {}
     for t in dates:
+        # All assets use the days since the youngest one's first monthly return began
         assets = ret.columns[usable.loc[t]]
-        corr   = _shrink_corr(ret.loc[:t, assets].iloc[-60:].to_numpy())
-        corr_shrunk[t] = pd.DataFrame(corr, assets, assets).reindex(ret.columns, columns=ret.columns)
-        cov_shrunk[t]  = corr_shrunk[t] * np.outer(vols.loc[t], vols.loc[t])
+        first  = max(ret[a].first_valid_index() for a in assets)
+        past   = daily.loc[starts[first]:signal_days[t], assets].iloc[1:].to_numpy()
+        vol    = np.sqrt(np.diag(_ew_cov(past, VOL_COM)) * 252)
 
-    corr_shrunk = pd.concat(corr_shrunk)
-    cov_shrunk  = pd.concat(cov_shrunk)
+        multi_day = np.lib.stride_tricks.sliding_window_view(past, CORR_DAYS, axis=0).sum(axis=-1)
+        cov  = _ew_cov(multi_day, CORR_COM)
+        corr = (1 - CORR_SHRINK) * cov / np.sqrt(np.outer(np.diag(cov), np.diag(cov)))
+        np.fill_diagonal(corr, 1)
 
-    return vols, corr_shrunk, cov_shrunk
+        vols[t]        = pd.Series(vol, assets)
+        corr_shrunk[t] = pd.DataFrame(corr, assets, assets)
+        cov_shrunk[t]  = corr_shrunk[t] * np.outer(vol, vol)
+
+    def _stack(tables: dict[pd.Timestamp, pd.DataFrame]) -> pd.DataFrame:
+        return pd.concat({t: x.reindex(ret.columns, columns=ret.columns) for t, x in tables.items()})
+
+    vols = pd.DataFrame(vols).T.reindex(columns=ret.columns)
+    return vols, _stack(corr_shrunk), _stack(cov_shrunk)
 
 
 # ---------------------------------------------------------------------------
@@ -85,9 +104,8 @@ def bet_size(ret: pd.DataFrame, min_assets: int = 10) -> pd.Series:
     Multiplier on the signal alpha: below 1 after months rougher than usual, above
     1 after calmer ones, between 0.5 and 2.
 
-    The 24-month volatilities behind the alpha and the risk react late. If actual
-    volatility is m times the estimate, the alpha grows by m and the variance by
-    m squared, so the best bet is 1/m of the original one.
+    risk_model() already makes the bets smaller when risk rises. This cuts them
+    further, because after rough months the signals have earned less for the same risk.
 
     Dispersion is the stdev across assets of (monthly return / own 24-month
     volatility). The multiplier is its average so far divided by its average over

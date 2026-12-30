@@ -20,7 +20,11 @@ from .config import SP500_INDEX
 # Penalties to choose from when none is given
 ALPHAS = np.logspace(1, 5, 17)
 
-# Months of data needed for the first estimate
+# Learning starts in the first month when this many assets have features:
+# ranks among one or two assets say little
+MIN_ASSETS = 5
+
+# Months to learn from before the first forecast
 MIN_MONTHS = 60
 
 
@@ -155,7 +159,8 @@ def ridge_forecast(
     alpha: float | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
-    Predict each month's target from a ridge regression on all earlier months.
+    Predict each month's target from a ridge regression on all earlier months,
+    starting with the first that has MIN_ASSETS assets.
 
     The latest target a month can learn from is its own return, known at the close
     of its signal day.
@@ -172,7 +177,8 @@ def ridge_forecast(
     """
     x      = pd.DataFrame({name: feature.stack() for name, feature in features.items()})
     y      = target.stack().reindex(x.index)
-    months = x.index.get_level_values(0).unique()
+    counts = x.groupby(level=0).size()
+    months = counts.index[(counts >= MIN_ASSETS).cummax()]
 
     # X and Y both average 0 each month, so the regression needs no intercept
     xx, xy = [], []

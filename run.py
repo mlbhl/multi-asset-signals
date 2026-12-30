@@ -5,14 +5,13 @@ run.py — Run one or more analyses on a single data load
   python run.py robustness               Section 4: robustness checks
   python run.py driving                  Section 5: driving forces
   python run.py optimized                Section 6: optimised portfolio vs. benchmark
-  python run.py ml-optimized --source yfinance
-                                         the same optimisation on ridge regression forecasts
+  python run.py ml-optimized             the same optimisation on ridge regression forecasts
   python run.py charts                   signal portfolio charts
   python run.py main charts              several at once
   python run.py all                      everything
 
-Outputs are saved with the run date in the file name: to results/ for the Excel
-data, and to results/<source>/ for the others (e.g. results/yfinance/).
+Outputs are saved to results/<source>/ (e.g. results/yfinance/), with the run date in
+the file name.
 """
 from __future__ import annotations
 
@@ -49,8 +48,7 @@ ANALYSES = {
     'driving':    lambda data, cfg, a, out: driving_forces.run(data, cfg, out_dir=out),
     'optimized':  lambda data, cfg, a, out: optimized_port.run(
         data, cfg, h_period=a.h_period, to_cons=a.to_cons,
-        start=a.start_date or ('2016' if a.source == 'excel' else None),
-        chart=not a.no_chart, out_dir=out),
+        start=a.start_date, chart=not a.no_chart, out_dir=out),
     'ml-optimized': lambda data, cfg, a, out: ml_optimized.run(
         data, cfg, alpha=a.ridge_alpha, h_period=a.h_period, to_cons=a.to_cons,
         start=a.start_date, chart=not a.no_chart, out_dir=out),
@@ -58,8 +56,8 @@ ANALYSES = {
         data, cfg, alloc_start=a.alloc_start, out_dir=out),
 }
 
-# Needs the daily prices and the market index that only this source loads
-YFINANCE_ONLY = 'ml-optimized'
+# These need daily prices, which only this source loads
+YFINANCE_ONLY = ('optimized', 'ml-optimized')
 
 
 def _penalty(text: str) -> float | None:
@@ -81,9 +79,9 @@ def parse_args() -> argparse.Namespace:
 
     g = p.add_argument_group('data')
     g.add_argument('--proxy', default=None, help='Proxy URL, e.g. http://host:port')
-    g.add_argument('--source', default='excel',
-                   choices=['excel', 'yfinance', 'alphavantage', 'eodhd'],
-                   help='Data source (default: excel)')
+    g.add_argument('--source', default='yfinance',
+                   choices=['yfinance', 'alphavantage', 'eodhd'],
+                   help='Data source (default: yfinance)')
     g.add_argument('--av-api-key', default=os.environ.get('ALPHA_VANTAGE_API_KEY'),
                    help='Alpha Vantage API key (default: from .env)')
     g.add_argument('--eodhd-api-key', default=os.environ.get('EODHD_API_KEY'),
@@ -108,8 +106,7 @@ def parse_args() -> argparse.Namespace:
     g.add_argument('--to-cons', type=float, default=10.0,
                    help='Max one-way monthly turnover in %% (default: 10)')
     g.add_argument('--start-date', default=None,
-                   help='Chart / stats start year (default: 2016 for excel, '
-                        'otherwise the first optimised month)')
+                   help='Chart / stats start year (default: the first optimised month)')
 
     g = p.add_argument_group('ml-optimized')
     g.add_argument('--ridge-alpha', type=_penalty, default='auto', metavar='auto|NUMBER',
@@ -121,8 +118,10 @@ def parse_args() -> argparse.Namespace:
                    help='Allocation chart start (default: 4 years before the last data year)')
 
     args = p.parse_args()
-    if YFINANCE_ONLY in args.analyses and args.source != 'yfinance':
-        p.error(f'{YFINANCE_ONLY} needs --source yfinance')
+    if args.source != 'yfinance':
+        for name in YFINANCE_ONLY:
+            if name in args.analyses:
+                p.error(f'{name} needs --source yfinance')
     return args
 
 
@@ -130,14 +129,13 @@ def main() -> None:
     args  = parse_args()
     names = list(ANALYSES) if 'all' in args.analyses else list(dict.fromkeys(args.analyses))
     if args.source != 'yfinance':
-        names = [name for name in names if name != YFINANCE_ONLY]
+        names = [name for name in names if name not in YFINANCE_ONLY]
 
     config = SOURCE_CONFIGS.get(args.source, DEFAULT_CONFIG)
     if args.lag is not None:
         config = config.replace(lag=args.lag)
 
-    # The Excel results stay in results/, where generate_paper.py reads them
-    out_dir = RESULTS_DIR if args.source == 'excel' else RESULTS_DIR / args.source
+    out_dir = RESULTS_DIR / args.source
 
     print("Loading data …")
     data = load_all(proxy=args.proxy, source=args.source,

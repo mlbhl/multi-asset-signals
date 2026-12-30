@@ -12,7 +12,6 @@ from __future__ import annotations
 import warnings
 warnings.filterwarnings('ignore')
 
-from pathlib import Path
 from typing import Optional
 
 import time
@@ -29,7 +28,7 @@ from pandas.tseries.holiday import (
 )
 from pandas.tseries.offsets import CustomBusinessDay, MonthEnd
 
-from .config import DATA_DIR, ASSETS, EXCEL_FX, SP500_INDEX
+from .config import ASSETS, SP500_INDEX
 
 
 # ---------------------------------------------------------------------------
@@ -89,40 +88,6 @@ def load_ff_factors(
     mkt_daily = ff_daily_dict[0].div(100).rename(columns={'Mkt-RF': 'MKT'})[['MKT']]
 
     return fivefactor, riskfree, mkt_daily
-
-
-# ---------------------------------------------------------------------------
-# Local Excel data
-# ---------------------------------------------------------------------------
-def load_asset_data(
-    filepath: Optional[Path] = None,
-    assets: Optional[list[str]] = None,
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """
-    Load asset price data and macro predictors from the Excel file.
-
-    Returns
-    -------
-    df       : monthly asset prices in US dollars (BM frequency)
-    macro_df : monthly macro predictors
-    raw      : full raw DataFrame (all columns, original frequency)
-    """
-    if filepath is None:
-        filepath = DATA_DIR / 'mas_dataset.xlsx'
-    if assets is None:
-        assets = ASSETS
-
-    raw = pd.read_excel(filepath, sheet_name='data', index_col='Date')
-
-    df = raw[assets].resample('BM').last()
-    for asset, fx in EXCEL_FX.items():
-        if asset in df:
-            df[asset] /= raw[fx].resample('BM').last()
-
-    macros = ['dp', 'tbl', 'lty', 'aaa', 'baa']
-    macro_df = raw[macros].resample('BM').last()
-
-    return df, macro_df, raw
 
 
 # ---------------------------------------------------------------------------
@@ -219,13 +184,13 @@ def load_asset_data_yfinance(
     macro_parts = {}
     for name, fred_code in _FRED_MACRO_CODES.items():
         series = web.DataReader(fred_code, 'fred', start=start, **kwargs)
-        macro_parts[name] = series.iloc[:, 0]  # keep as % (consistent with Excel source)
+        macro_parts[name] = series.iloc[:, 0]  # in %
 
     # FRED dates months by their first day; align to month-end before joining dp
     macro_raw = pd.DataFrame(macro_parts).resample('BM').last()
 
     # Dividend-price ratio (dp): approximate from S&P 500 ETF (VOO / SPY)
-    # Trailing 12-month dividend yield in %, consistent with Excel source
+    # Trailing 12-month dividend yield in %
     sp_ticker = 'VOO' if 'VOO' in assets else 'SPY'
     sp = yf.Ticker(sp_ticker)
     divs = sp.dividends
@@ -681,11 +646,10 @@ def build_emrp(
 # Convenience: load everything at once
 # ---------------------------------------------------------------------------
 def load_all(
-    data_file: Optional[Path] = None,
     ff_start: str = '1970-01-01',
     proxy: Optional[str] = None,
     assets: Optional[list[str]] = None,
-    source: str = 'excel',
+    source: str = 'yfinance',
     av_api_key: Optional[str] = None,
     eodhd_api_key: Optional[str] = None,
     lag: int = 0,
@@ -695,11 +659,10 @@ def load_all(
 
     Parameters
     ----------
-    data_file      : path to the Excel data file (default: DATA_DIR / 'mas_dataset.xlsx')
     ff_start       : start date for Fama-French download
     proxy          : optional proxy URL, e.g. 'http://host:port'
     assets         : asset ticker list (default: ASSETS from config)
-    source         : 'excel' (default), 'yfinance', 'alphavantage', or 'eodhd'
+    source         : 'yfinance' (default, daily prices), 'alphavantage', or 'eodhd'
     av_api_key     : Alpha Vantage API key (required when source='alphavantage')
     eodhd_api_key  : EODHD API key (required when source='eodhd')
     lag            : trading days from the signal to the month-end trade
@@ -710,12 +673,15 @@ def load_all(
         fivefactor, riskfree, mkt_daily,
         df, macro_df, raw,
         ret, price              : month-end to month-end, earned by the portfolios
-        signal_ret              : returns behind the signals and risk estimates
+        signal_ret              : returns behind the signals
         signal_days             : date of the prices behind each month's signals
         signal_date, provisional: the latest of these dates, and whether it can still change
         mkt, vol,
         macrofactor, sevenfactor
     """
+    if source not in ('yfinance', 'alphavantage', 'eodhd'):
+        raise ValueError(f'Unknown data source: {source!r}')
+
     fivefactor, riskfree, mkt_daily = load_ff_factors(start=ff_start, proxy=proxy)
 
     if source == 'eodhd':
@@ -730,12 +696,10 @@ def load_all(
         df, macro_df, raw = load_asset_data_alphavantage(
             api_key=av_api_key, assets=assets, start=ff_start, proxy=proxy,
         )
-    elif source == 'yfinance':
+    else:
         df, macro_df, raw = load_asset_data_yfinance(
             assets=assets, start=ff_start, proxy=proxy,
         )
-    else:
-        df, macro_df, raw = load_asset_data(filepath=data_file, assets=assets)
 
     ret, price                      = build_returns(df, riskfree)
     signal_df, signal_days, provisional = build_signal_prices(df, raw, lag)
