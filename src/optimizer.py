@@ -261,8 +261,8 @@ def generate_opt_weight(
     gamma: float,
     h_period: int = 1,
     bm: Optional[pd.DataFrame] = None,
-    min_cons: Optional[pd.Series] = None,
-    max_cons: Optional[pd.Series] = None,
+    min_cons: Optional[pd.DataFrame] = None,
+    max_cons: Optional[pd.DataFrame] = None,
     group_cons: Optional[list[tuple[list[str], float, float]]] = None,
     ar_cons: Optional[float] = None,
     vol_cons: Optional[float] = None,
@@ -285,7 +285,7 @@ def generate_opt_weight(
     gamma     : risk aversion, as used in expected_returns()
     h_period  : weight-smoothing holding period (months)
     bm        : benchmark weights by date
-    min_cons, max_cons : weight limits by asset
+    min_cons, max_cons : lowest and highest weight of each asset by date
     start_date: optional start date filter for output weights
 
     Returns
@@ -324,8 +324,8 @@ def generate_opt_weight(
                 exp_rets.loc[t, assets], cov.values, gamma,
                 prev=None if prev_wgt is None else prev_wgt[assets].values,
                 bm=None if bm is None else bm.loc[t, assets].values,
-                min_cons=None if min_cons is None else min_cons[assets].values,
-                max_cons=None if max_cons is None else max_cons[assets].values,
+                min_cons=None if min_cons is None else min_cons.loc[t, assets].values,
+                max_cons=None if max_cons is None else max_cons.loc[t, assets].values,
                 group_cons=group_cons,
                 ar_cons=ar_cons, vol_cons=vol_cons,
                 to_cons=to_cons, te_cons=te_cons,

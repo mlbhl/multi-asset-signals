@@ -14,8 +14,8 @@ Risk = volatilities and halved correlations from daily returns, the recent ones 
 
 An asset can be held once it has the 12 months of returns the risk model needs.
 
-The minimum and maximum weight of each asset and asset group are set in
-src/config.py (ASSET_LIMITS, GROUP_LIMITS).
+Each asset stays within ACTIVE_LIMIT of its benchmark weight, and each asset group
+within GROUP_LIMITS (src/config.py).
 
 ml_optimized.py runs the same optimisation on a different score, without the bet size.
 
@@ -43,7 +43,7 @@ from src.analysis.charts import (
     weight_label,
 )
 from src.config import (
-    ASSET_GROUPS, ASSET_LIMITS, ASSET_TITLES, BENCHMARK_WEIGHTS, DEFAULT_CONFIG, GROUP_LIMITS,
+    ACTIVE_LIMIT, ASSET_GROUPS, ASSET_TITLES, BENCHMARK_WEIGHTS, DEFAULT_CONFIG, GROUP_LIMITS,
     ModelConfig, RESULTS_DIR,
 )
 from src.performance import summary_stats, rebase
@@ -55,34 +55,31 @@ from src.signals import generate_score
 # ============================================================
 # Weight limits
 # ============================================================
-def _weight_limits() -> tuple[pd.DataFrame, pd.DataFrame]:
+def _weight_limits(bm_wgt: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
-    Asset and group limits as (min, max) tables.
+    Lowest and highest weight of each asset by month, and the group limits as a
+    (min, max) table.
 
-    Stops with an error if no portfolio can satisfy them, because the optimiser
-    would otherwise fall back to the benchmark in every month.
+    The benchmark is always within the asset limits, so some portfolio meets all of
+    them if the benchmark also meets the group limits. Stops with an error if it does
+    not, because the optimiser could then fall back to the benchmark every month.
     """
-    assets = pd.DataFrame(ASSET_LIMITS, index=['min', 'max']).T
+    if ACTIVE_LIMIT < 0:
+        raise ValueError(f'ACTIVE_LIMIT must be 0 or more, got {ACTIVE_LIMIT}')
+    lower  = (bm_wgt - ACTIVE_LIMIT).clip(lower=0)
+    upper  = (bm_wgt + ACTIVE_LIMIT).clip(upper=1)
     groups = pd.DataFrame(GROUP_LIMITS, index=['min', 'max']).T
 
-    for limits in (assets, groups):
-        bad = limits.index[~limits['min'].between(0, limits['max'])]
-        if len(bad):
-            raise ValueError(f"Limits need 0 <= min <= max: {', '.join(bad)}")
-
-    # Range each group can reach given its own limit and those of its assets
-    reach = pd.DataFrame({g: assets.loc[members].sum() for g, members in ASSET_GROUPS.items()}).T
-    reach['min'] = reach['min'].combine(groups['min'], max)
-    reach['max'] = reach['max'].combine(groups['max'], min)
-
-    bad = reach.index[reach['min'] > reach['max'] + 1e-9]
+    bad = groups.index[~groups['min'].between(0, groups['max'])]
     if len(bad):
-        raise ValueError(f"Group limits conflict with the asset limits: {', '.join(bad)}")
-    if reach['min'].sum() > 1 + 1e-9 or reach['max'].sum() < 1 - 1e-9:
-        raise ValueError(
-            f"Weights cannot sum to 100%: the limits allow a total of "
-            f"{reach['min'].sum():.0%} to {reach['max'].sum():.0%}")
-    return assets, groups
+        raise ValueError(f"Limits need 0 <= min <= max: {', '.join(bad)}")
+
+    bm_group = pd.DataFrame({g: bm_wgt[members].sum(axis=1) for g, members in ASSET_GROUPS.items()})
+    within   = bm_group.ge(groups['min'] - 1e-9) & bm_group.le(groups['max'] + 1e-9)
+    bad      = within.columns[~within.all()]
+    if len(bad):
+        raise ValueError(f"The benchmark is outside the group limits: {', '.join(bad)}")
+    return lower, upper, groups
 
 
 # ============================================================
@@ -115,8 +112,6 @@ def run(
     """
     ret        = data['ret']
     signal_ret = data['signal_ret']
-    asset_limits, group_limits = _weight_limits()
-    asset_limits = asset_limits.loc[ret.columns]
 
     # ------------------------------------------------------------------
     # 1. Risk model and benchmark
@@ -128,6 +123,7 @@ def run(
     held   = vols.notna()
     months = signal_ret.index[signal_ret.index >= vols.index[0]]
     bm_wgt = benchmark_weights(held).reindex(months, method='ffill')
+    lower, upper, group_limits = _weight_limits(bm_wgt)
 
     # ------------------------------------------------------------------
     # 2. Expected returns
@@ -151,8 +147,8 @@ def run(
         exp_ret, vols, corrs, covs, config.gamma,
         h_period=h_period,
         bm=bm_wgt,
-        min_cons=asset_limits['min'],
-        max_cons=asset_limits['max'],
+        min_cons=lower,
+        max_cons=upper,
         group_cons=[(ASSET_GROUPS[g], lim['min'], lim['max'])
                     for g, lim in group_limits.iterrows()],
         to_cons=to_cons,
@@ -181,7 +177,8 @@ def run(
     # ------------------------------------------------------------------
     assets = pd.DataFrame({name: opt_wgt.iloc[-1], 'bm': bm_wgt.iloc[-1]})
     groups = pd.DataFrame({g: assets.loc[members].sum() for g, members in ASSET_GROUPS.items()}).T
-    latest = pd.concat([assets.join(asset_limits), groups.join(group_limits)])
+    limits = pd.DataFrame({'min': lower.loc[opt_wgt.index[-1]], 'max': upper.loc[opt_wgt.index[-1]]})
+    latest = pd.concat([assets.join(limits), groups.join(group_limits)])
     latest.insert(2, 'active', latest[name] - latest['bm'])
     latest['last_ret'] = ret.iloc[-1]
 

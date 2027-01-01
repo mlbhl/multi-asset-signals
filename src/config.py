@@ -122,25 +122,14 @@ class ModelConfig:
 DEFAULT_CONFIG = ModelConfig()
 
 # ---------------------------------------------------------------------------
-# Optimiser limits: (min, max) portfolio weight
+# Optimiser limits
 # ---------------------------------------------------------------------------
-ASSET_LIMITS = {
-    'VOO':  (0.00, 0.30),
-    'QQQ':  (0.00, 0.20),
-    'EFA':  (0.00, 0.20),
-    'EEM':  (0.00, 0.20),
-    'EWY':  (0.00, 0.20),
-    'VGIT': (0.00, 0.20),
-    'VGLT': (0.00, 0.20),
-    'LQD':  (0.00, 0.20),
-    'HYG':  (0.00, 0.20),
-    'BNDX': (0.00, 0.20),
-    'GSG':  (0.00, 0.20),
-    'GLD':  (0.00, 0.20),
-    'IYR':  (0.00, 0.20),
-}
+# Each asset stays within this distance of its benchmark weight that month, and
+# never below 0: with 0.125, a benchmark weight of 20% allows 7.5% to 32.5%
+ACTIVE_LIMIT = 0.125
 
-# Total weight of each group; (0.00, 1.00) means no group limit
+# (min, max) total weight of each group, which must allow its benchmark weight;
+# (0.00, 1.00) means no group limit
 GROUP_LIMITS = {
     'Global Equity': (0.20, 0.80),
     'Global Bond':   (0.10, 0.80),
